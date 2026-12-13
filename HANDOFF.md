@@ -14,21 +14,21 @@
 
 使用 Node.js 24.10.0、npm 11.6.1。干净检出先运行 `npm ci --ignore-scripts`。
 
-- `npm run check` 通过类型检查和 最初的 7 项测试，其中 5 项为回放测试。
+- #2 合入时运行 `npm run check`，类型检查和 7 项测试通过，其中 5 项为回放测试。
 - `npm run replay` 读取 [6 条合成事件](examples/replay.jsonl)，第 1、2、6 行依次向模拟私聊、群、另一私聊回包。第 3 至 5 行依次显示未提及、重复、无效事件。自定义输入见[回放说明](README.zh-CN.md#离线回放-qq-对话)。
 - 真实 QQ 未连接。DeepSeek 未调用。服务器未部署或验证。浏览器未验证。
 
 ## 复验 #4
 
-基于 #2 的提交 22620d7 开发。运行 `npm run check`，类型检查和 10 项测试通过。运行 `npm run replay -- examples/identity.jsonl examples/owner.json`，前三条分别为 Owner、Social、Social，后两条只有主人私聊产生一次计数。测试覆盖重启、换绑、伪造来源和执行时撤权。配置见[身份说明](README.zh-CN.md#离线验证唯一主人)。
+[#4 身份绑定](https://github.com/ATRI-KWAII/PQbot/issues/4) 已随提交 `0b9aeee` 合入 `main`。运行 `npm run check`，类型检查和 10 项测试通过。运行 `npm run replay -- examples/identity.jsonl examples/owner.json`，前三条分别为 Owner、Social、Social，后两条只有主人私聊产生一次计数。测试覆盖重启、换绑、伪造来源和执行时撤权。配置见[身份说明](README.zh-CN.md#离线验证唯一主人)。
 
-合入前复核 #2 和 main。#3 接入时只从受信 SDK 事件构建发送者，不能把回放入口接到运维环境。真实 QQ 未连接，DeepSeek 未调用，服务器未验证，浏览器未验证。
+真实 QQ 未连接，DeepSeek 未调用，服务器未验证，浏览器未验证。
 
 ## 接手前
 
 先核对 `git status -sb`、`git remote -v` 及 [GitHub Issues](https://github.com/ATRI-KWAII/PQbot/issues)。遵循 [AGENTS.md](AGENTS.md)。不把公开规格中的目标写成现有功能。
 
-1. [#2](https://github.com/ATRI-KWAII/PQbot/issues/2) 合入并关闭后再核对 [#3 腾讯 SDK](https://github.com/ATRI-KWAII/PQbot/issues/3) 和 [#4 身份绑定](https://github.com/ATRI-KWAII/PQbot/issues/4) 的阻塞项。接入 SDK 时需要从可信事件提取身份和提及，另验断线重投。回放文件只能用于离线测试。
+1. [#2](https://github.com/ATRI-KWAII/PQbot/issues/2) 已合入并关闭。接入 [#3 腾讯 SDK](https://github.com/ATRI-KWAII/PQbot/issues/3) 时只从可信事件提取身份和提及，另验断线重投。回放文件和 `/probe` 只能用于离线测试。
 2. [#15 登录管理面板](https://github.com/ATRI-KWAII/PQbot/issues/15)可以同时开始，通过浏览器验证独立登录和匿名拒绝。
 3. 后续优先验证交流对象识别、上下文压缩和遗忘。每个 Issue 的原生阻塞项关闭后再接手相应功能。
 
