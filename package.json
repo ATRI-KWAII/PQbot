@@ -27,7 +27,8 @@
     "@earendil-works/pi-agent-core": "1.10.0",
     "@earendil-works/pi-ai": "1.10.0",
     "@tencent-connect/qqbot-nodejs": "1.1.0",
-    "ipaddr.js": "^2.2.0"
+    "ipaddr.js": "^2.2.0",
+    "sharp": "0.35.6"
   },
   "devDependencies": {
     "@types/node": "^24.0.0",

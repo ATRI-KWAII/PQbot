@@ -55,6 +55,12 @@ With DeepSeek chat configured, set `QQBOT_MEMORY_DB` to a private SQLite file in
 
 For example, send `/ask 我喜欢用 Java 举例。` and then `/ask 举例说明栈`. PQbot recognizes explicit first-person preferences for example languages, reply languages, answer length and drinks. Use `/memory` for supported values, `/memory set 示例语言 Python` to correct an entry, `/memory off` to suspend recall and writes, or `/memory delete` to erase your entries in that scope and disable memory. `/stop` only withdraws chat consent and clears short-term history. See the [commands and offline checks](README.zh-CN.md#成员记忆).
 
+## Group image questions
+
+Image processing is off by default. Enable [group attachments](README.zh-CN.md#阅读群附件) first. Set `QQBOT_VISION_GROUPS`, `QQBOT_VISION_MODEL` (a Pi catalog provider/model ID) and `QQBOT_VISION_API_KEY` separately. Only groups also listed in `QQBOT_CHAT_GROUPS` and `QQBOT_ATTACHMENT_GROUPS` qualify. Startup checks the model's declared inputs and sends a single synthetic color chart to the selected model. This check may be billed. A failed check keeps group images local to QQ.
+
+Mention only the bot with `/help` to check the recipient, then with `/agree`. Attach a single PNG, JPEG or WebP to the same group message as `/vision What color is on the left?`. This authorizes one request with the image and question. The answer is visible to the group. The run has no tools, history or member preferences. Neither `/ask` nor `/read` sends images. See [limits and live checks](README.zh-CN.md#群内看图回答). Only controlled endpoints have been tested.
+
 ## How a conversation should work
 
 Group consent includes on-demand summarization of your own discussions by DeepSeek. Up to eight in-memory summaries per member and group can restore an interrupted topic within the same 10 KiB input budget. They expire with their earliest source, within 15 minutes. Run `npm run replay:summary` to compare successful and failed compression. See the [retention rules](README.zh-CN.md#话题压缩与遗忘).

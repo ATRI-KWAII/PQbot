@@ -1,6 +1,9 @@
 import { createAccess, type Target } from "./owner.ts";
 
-type Reply = { target: Target; replyTo: string; text: string };
+type Reply = { target: Target; replyTo: string; text: string; msgIdx?: string };
+
+export const visionCommand = /^\/vision(?:\s|$)/;
+export const visionUnavailable = "当前没有获准的视觉能力，无法解读图片内容。";
 
 function nonBlank(value: unknown): value is string {
   return typeof value === "string" && value.trim().length > 0;
@@ -50,6 +53,10 @@ export function createHelpHandler(
 
     if (!addressed) return "not-mentioned";
     const command = text.trim();
+    if (target.scene === "group" && visionCommand.test(command)) {
+      send({ target, replyTo: messageId, text: visionUnavailable, msgIdx: message.msgIdx });
+      return;
+    }
     if (command === "/whoami") {
       send({ target, replyTo: messageId, text: access.identity(target) }, true);
       return;

@@ -15,6 +15,7 @@ flowchart TD
   GroupCtx --> Loop[复用 Pi Agent Loop 实现]
   PrivateCtx --> Loop
   Loop --> Model[Pi AI / DeepSeek]
+  Loop -->|获准的单张图片与问题| Vision[通过自检的视觉模型]
   Loop --> Check{执行端复核权限}
   Check -->|Social| Public[公开网页与隔离附件]
   Check -->|仅 Owner| Ops[独立运维执行环境]
@@ -46,6 +47,8 @@ flowchart TD
 ## 运行边界
 
 Social 只能查询允许的公网目标并在隔离区处理当前消息附件。部署不得把宿主运维凭证或服务管理接口交给 Social。管理面板采用独立子域名与身份校验，默认回环监听。开源配置使用占位符，部署者私下提供密钥和域名。
+
+[看图回答](../README.zh-CN.md#群内看图回答)独立核对群聊、附件、视觉外发和本人同意。启动时用合成图验证指定视觉模型。仅明确的 `/vision` 请求会在工具名额内下载并解码当前单张图片。模型名额可用后再次检查授权，使用无工具的 Pi Run，不带历史、摘要或偏好。图片与回答随本次请求结束释放，不写入记忆。
 
 ## 决策记录
 

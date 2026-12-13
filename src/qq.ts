@@ -3,8 +3,10 @@ import { createOperations } from "./operations.ts";
 import { webSearch } from "./search.ts";
 import { createParticipation } from "./participation.ts";
 import { createChat, deepSeek } from "./chat.ts";
+import { verifyVision } from "./vision.ts";
+import type { AttachmentPolicy } from "./attachments.ts";
 import { QQBot, type QQBotInboundMessage } from "@tencent-connect/qqbot-nodejs";
-import { createHelpHandler } from "./help.ts";
+import { createHelpHandler, visionCommand } from "./help.ts";
 import type { MemberMemory } from "./memory.ts";
 
 function groupList(value?: string) {
@@ -42,7 +44,7 @@ export async function runQQ(
   env: NodeJS.ProcessEnv,
   log: (status: string) => void,
   signal?: AbortSignal,
-  endpoints?: { baseUrl: string; tokenBaseUrl: string },
+  endpoints?: { baseUrl: string; tokenBaseUrl: string; visionBaseUrl?: string; download?: AttachmentPolicy["download"] },
   provider?: Parameters<typeof createChat>[0],
   observeConnection?: (read: () => boolean) => void,
 ) {
@@ -67,8 +69,11 @@ export async function runQQ(
     }
   }
   let poll: NodeJS.Timeout | undefined;
+  const finished = new AbortController();
+  const shutdown = signal ? AbortSignal.any([signal, finished.signal]) : finished.signal;
   try {
-    const bot = new QQBot({ appId, appSecret, ...endpoints, intents: 1 << 25 });
+    const { visionBaseUrl, download, ...qqEndpoints } = endpoints ?? {};
+    const bot = new QQBot({ appId, appSecret, ...qqEndpoints, intents: 1 << 25 });
     const send: Parameters<typeof createChat>[1] = async (target, replyTo, text, msgIdx) => {
       if (target.scene === "private") {
         await bot.sendText({ scope: "c2c", targetId: target.userId, msgId: replyTo }, text);
@@ -81,22 +86,29 @@ export async function runQQ(
       return sent.ext_info?.ref_idx;
     };
     const failed = () => log("回复失败");
-    const handle = createHelpHandler(({target, replyTo, text}) => {
-      void send(target, replyTo, text).catch(failed);
+    const handle = createHelpHandler(({ target, replyTo, text, msgIdx }) => {
+      void send(target, replyTo, text, msgIdx).catch(failed);
     });
     const authorized = groupList(env.QQBOT_CHAT_GROUPS);
     const model = provider ?? (key ? deepSeek(key) : undefined);
+    const attachments = {
+      groups: groupList(env.QQBOT_ATTACHMENT_GROUPS),
+      hosts: groupList(env.QQBOT_ATTACHMENT_HOSTS?.toLowerCase()), download,
+    };
+    const visionGroups = new Set([...groupList(env.QQBOT_VISION_GROUPS)]
+      .filter(group => authorized.has(group) && attachments.groups.has(group)));
+    const vision = model && attachments.hosts.size && visionGroups.size
+      ? await verifyVision(env.QQBOT_VISION_MODEL?.trim() ?? "", env.QQBOT_VISION_API_KEY?.trim() ?? "",
+        visionGroups, signal, visionBaseUrl)
+      : undefined;
+    if (visionGroups.size) log(vision ? "视觉自检通过" : "视觉未启用，请检查配置、授权和模型能力");
     const endpoint = env.QQBOT_SEARCH_URL?.trim();
     const search = endpoint ? { lookup: webSearch(endpoint), groups: groupList(env.QQBOT_SEARCH_GROUPS) } : undefined;
     const toolSlot = createSlots(2);
     const operations = env.QQBOT_OWNER_FILE && env.QQBOT_OPS_FILE &&
       createOperations(appId, env.QQBOT_OWNER_FILE, env.QQBOT_OPS_FILE, send, signal, 30_000, toolSlot);
     const chat = model ? createChat(model, send, authorized, env.QQBOT_OWNER_FILE, {
-      memory, search, toolSlot,
-      attachments: {
-        groups: groupList(env.QQBOT_ATTACHMENT_GROUPS),
-        hosts: groupList(env.QQBOT_ATTACHMENT_HOSTS?.toLowerCase()),
-      },
+      shutdown, memory, search, toolSlot, attachments, vision,
     }) : undefined;
     const pending = new Map<string, number>();
     const file = env.QQBOT_UPDATES_FILE?.trim();
@@ -143,7 +155,13 @@ export async function runQQ(
           if (count) pending.set(group, count);
           else pending.delete(group);
         });
-      } else if (!msg.attachments?.length && !event.quoted && event.text.trim() === "/help") handle(event);
+      } else if (!event.quoted && (msg.msgType == null || msg.msgType === 0)) {
+        // 未启用模型或未获群授权时，明确的看图请求只回本地限制。
+        const command = event.text.trim();
+        if ((!msg.attachments?.length && command === "/help") || ("groupId" in event && visionCommand.test(command))) {
+          handle(event);
+        }
+      }
     });
     observeConnection?.(() => bot.connectionState === "connected");
     await bot.start(signal);
@@ -152,6 +170,7 @@ export async function runQQ(
     log("QQ 认证或连接失败，请检查 QQBOT_APP_ID、QQBOT_APP_SECRET 和网络");
     return false;
   } finally {
+    finished.abort();
     clearInterval(poll);
     observeConnection?.(() => false);
     memory?.close();

@@ -39,7 +39,7 @@
 
 先核对 `git status -sb`、`git remote -v` 及 [GitHub Issues](https://github.com/ATRI-KWAII/PQbot/issues)。遵循 [AGENTS.md](AGENTS.md)。不把公开规格中的目标写成现有功能。
 
-1. [#2](https://github.com/ATRI-KWAII/PQbot/issues/2) 已合入并关闭。未配置模型、运维和群聊参与时腾讯 SDK 入口只响应明确的 `/help`，尚待真实账号联调。身份查询和 `/probe` 目前仅用于离线回放。
+1. [#2](https://github.com/ATRI-KWAII/PQbot/issues/2) 已合入并关闭。未配置模型、运维和群聊参与时腾讯 SDK 入口响应明确的 `/help`，群内明确的 `/vision` 只回限制提示，尚待真实账号联调。身份查询和 `/probe` 目前仅用于离线回放。
 2. [#15 登录管理面板](https://github.com/ATRI-KWAII/PQbot/issues/15)已完成本地登录和状态验收，见下文。
 3. [#7 群内追问](https://github.com/ATRI-KWAII/PQbot/issues/7)已覆盖本人引用和本地澄清。[#8 群聊参与](https://github.com/ATRI-KWAII/PQbot/issues/8)已覆盖可选接话与主动开题。[#9 压缩与遗忘](https://github.com/ATRI-KWAII/PQbot/issues/9)已有受控回放，见下文。
 
@@ -109,6 +109,15 @@
 - Node.js 24.10.0 下运行 `npm ci --ignore-scripts` 和 `npm run check`。专项命令为 `node --experimental-strip-types --test tests/attachments.test.ts tests/qq-attention.test.ts`。
 - 合成群事件、受控响应流和 Pi 回放覆盖同名文件跨群隔离、带操作指令的 Markdown、无工具执行、拒绝跳转与伪装、超限、异常、超时、取消及撤回。腾讯 SDK 本机网关验证图片重投仅回一次限制提示。
 - 真实 QQ 及附件 CDN 未连接。真实 DeepSeek 未调用。服务器未部署或验证。浏览器未验证。待确认真实同条消息格式、授权主机、响应类型及模型解释质量。
+
+## 复验 #13
+
+[#13 看图回答](https://github.com/ATRI-KWAII/PQbot/issues/13) 默认关闭。按[配置说明](README.zh-CN.md#群内看图回答)授权群和视觉提供方。启动先核验 Pi 输入类型，再发一张随机合成图自检。本人在群内同意聊天后，用 `/vision` 单次授权当前图片和问题。`/read` 仍不下载图片。
+
+- 干净检出执行 `npm ci --ignore-scripts`、`npm run check`。Node.js 22.19.0 和 24.10.0 通过类型检查和 107 项测试。执行 `node --experimental-strip-types --test tests/vision.test.ts tests/qq-vision.test.ts` 单独复验 25 项。加上 `tests/attachments.test.ts tests/qq-attention.test.ts` 可同时复验 #12。
+- 腾讯 SDK 使用本机 HTTP 和 WebSocket 网关。Pi 视觉适配器向受控端点发起独立自检和一次图片问答，端点解码请求中的像素。核对原群、消息 ID、引用、重投、两群同名图片交错和既有偏好隔离。图中指令与模型工具请求均无执行效果。
+- 纯文本、忽略图片的端点、未授权或缺配置时不下载。损坏、超限、服务拒绝和超时都有明确提示，撤回和停机中止在途工作。另将临时目录指向独立空目录重跑两组视觉测试，结束时均无残留。令本机自检端点保持响应流打开，约 10 秒后连接关闭，看图未启用。
+- 真实 QQ 和附件 CDN 未连接。真实 DeepSeek 和其他真实视觉模型未调用。服务器只测本机可丢弃服务，未部署。浏览器用本机 Chrome 执行 `npm run panel:browser` 通过 #15 登录、状态和退出回归。待按[真实视觉能力核验](README.zh-CN.md#真实视觉能力核验)检查账号、同条消息格式、模型读图与实际群内展示。
 
 ## 复验 #14
 
