@@ -14,6 +14,7 @@
   },
   "scripts": {
     "replay": "node --experimental-strip-types src/replay.ts",
+    "replay:group": "node --experimental-strip-types examples/group.ts",
     "check": "tsc --noEmit && node --experimental-strip-types --test tests/*.test.ts",
     "qq": "node --experimental-strip-types src/qq.ts"
   },

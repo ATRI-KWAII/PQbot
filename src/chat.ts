@@ -3,12 +3,15 @@ import { runAgentLoop, type AgentLoopConfig, type AgentTool, type StreamFn } fro
 import { builtinModels } from "@earendil-works/pi-ai/providers/all";
 import type { Message } from "@earendil-works/pi-ai";
 import { parseMessage } from "./help.ts";
+import { groupHistory, selectGroupTurns, type Turn } from "./attention.ts";
 import { createAccess, type Target } from "./owner.ts";
 import { createSlots } from "./slots.ts";
 
 const persona = "你是 PQbot，友好、简明、诚实。只用纯文本回答，没有操作权限，不声称已执行任何操作。";
-const notice = "发送 /agree 同意把本会话自己的 /ask 问题和最近两轮问答交给 DeepSeek 生成回复。请勿提交隐私或密钥。/cancel 取消当前任务。/stop 撤回并清空本地上下文，已发送的数据无法撤回。";
+const notice = "发送 /agree 同意把本会话自己的 /ask 问题和至多两轮相关问答交给 DeepSeek 生成回复。群内可引用自己在本群 15 分钟内的问答。请勿提交隐私或密钥。/cancel 取消当前任务。/stop 撤回并清空本地上下文，已发送的数据无法撤回。";
 const failure = "未能生成可用回复，请稍后重试。";
+const clarify = "请补充原问题，或引用自己在本群的提问。";
+const lifetime = 15 * 60_000;
 
 export function deepSeek(apiKey: string) {
   const models = builtinModels();
@@ -19,8 +22,22 @@ export function deepSeek(apiKey: string) {
   };
 }
 
-type Session = { owner: boolean; history: Message[]; pending: Set<AbortController>; expires: number };
-type Batch = { session: Session; question: string; signal: AbortSignal; sealed: boolean; done: Promise<void> };
+type Session = {
+  scene: Target["scene"];
+  owner: boolean;
+  history: Turn[];
+  pending: Set<AbortController>;
+  expires: number;
+};
+type Batch = {
+  session: Session;
+  question: string;
+  indices: string[];
+  refMsgIdx?: string;
+  signal: AbortSignal;
+  sealed: boolean;
+  done: Promise<void>;
+};
 type Provider = { model: AgentLoopConfig["model"]; apiKey?: string; stream: StreamFn };
 type ChatOptions = {
   modelLimit?: number;
@@ -38,9 +55,14 @@ function allowed(text: string) {
     !/sk-[\w-]{8,}|bearer\s+|密码|私钥|密钥|password|api[_ -]?key|token|<@|@全体成员|[\x00-\x08\x0b-\x1f]/i.test(text);
 }
 
+function discardExpired({ scene, history }: Session, now: number) {
+  if (scene !== "group") return;
+  while (history[0] && history[0].question.timestamp + lifetime <= now) history.shift();
+}
+
 export function createChat(
   provider: Provider,
-  send: (target: Target, id: string, text: string) => Promise<void>,
+  send: (target: Target, id: string, text: string, msgIdx?: string) => Promise<string | void>,
   groups: Set<string>,
   bindingPath?: string,
   {
@@ -64,21 +86,23 @@ export function createChat(
   async function chat(event: unknown) {
     const message = parseMessage(event);
     if (!message?.addressed || !event || typeof event !== "object") return;
-    if ("quoted" in event && event.quoted) return;
     if ("attachments" in event && (!Array.isArray(event.attachments) || event.attachments.length)) return;
-    const { target, messageId, text } = message;
+    const { target, messageId, text, refMsgIdx, msgIdx } = message;
     if (target.scene === "group" && !groups.has(target.groupId)) return;
     const command = text.trim();
     if (!/^\/(help|agree|cancel|stop|stats)$|^\/ask(\s|$)/.test(command)) return;
+    if (refMsgIdx && !command.startsWith("/ask")) return;
     const id = JSON.stringify([target, messageId]);
     if (seen.has(id)) return;
     seen.add(id);
-    const reply = (body: string) => send(target, messageId, body);
+    const reply = (body: string) => send(target, messageId, body, msgIdx);
     const conversation = JSON.stringify(target);
     const key = JSON.stringify([conversation, message.memberId]);
     const owner = access.isOwner(target);
+    const received = now();
     for (const [k, s] of sessions) {
-      if (s.expires <= now()) removeSession(k, s);
+      if (s.expires <= received) removeSession(k, s);
+      else discardExpired(s, received);
     }
     const session = sessions.get(key);
     if (command === "/stop" || (session && session.owner !== owner)) {
@@ -97,24 +121,31 @@ export function createChat(
       return reply(`本进程累计：模型调用 ${usage.modelCalls}，工具调用 ${usage.toolCalls}，已报告 Token ${usage.totalTokens}。`);
     }
     if (command === "/agree") {
-      if (!session) sessions.set(key, { history: [], owner, pending: new Set(), expires: now() + 900_000 });
+      if (!session) sessions.set(key, {
+        scene: target.scene, history: [], owner, pending: new Set(), expires: received + lifetime,
+      });
       return reply("已同意。发送 /ask 问题，随时用 /stop 停止。");
     }
     if (!session) return reply(notice);
     const question = command.slice(4).trim();
     if (!allowed(question)) return reply("请发送不含敏感信息的简短纯文本。");
     const previous = tails.get(conversation);
-    if (previous && previous.session === session && !previous.sealed && !previous.signal.aborted) {
+    const index = msgIdx ?? messageId;
+    if (previous && previous.session === session && previous.refMsgIdx === refMsgIdx &&
+        !previous.sealed && !previous.signal.aborted) {
       const combined = previous.question + "\n" + question;
       if (allowed(combined)) {
         previous.question = combined;
+        previous.indices.push(index);
         return previous.done;
       }
     }
     if (previous) previous.sealed = true;
     const controller = new AbortController();
     session.pending.add(controller);
-    const batch: Batch = { session, question, signal: controller.signal, sealed: mergeMs === 0, done: schedule() };
+    const batch: Batch = {
+      session, question, indices: [index], refMsgIdx, signal: controller.signal, sealed: mergeMs === 0, done: schedule(),
+    };
     tails.set(conversation, batch);
     return batch.done;
 
@@ -132,15 +163,26 @@ export function createChat(
     }
 
     async function run(current: Session, content: string, cancelled: AbortSignal) {
+      const authorized = () => sessions.get(key) === current && current.expires > now() && access.isOwner(target) === owner;
+      if (!authorized()) return;
+      // 同群排队和等待模型名额都可能跨过原文的保留期限。
+      discardExpired(current, now());
+      const selected = target.scene === "group"
+        ? selectGroupTurns(current.history, content, now(), refMsgIdx)
+        : current.history;
+      if (!selected) return reply(clarify);
+      const validUntil = target.scene === "group" && selected[0] ? selected[0].question.timestamp + lifetime : Infinity;
+      const history = target.scene === "group"
+        ? groupHistory(selected, persona, content, refMsgIdx)
+        : selected.flatMap(turn => [turn.question, turn.answer]);
       const deadline = new AbortController();
       const signal = AbortSignal.any([cancelled, deadline.signal]);
       const timer = new AbortController();
       void wait(timeoutMs, timer.signal).then(() => deadline.abort(), () => {});
-      const user = { role: "user" as const, content, timestamp: now() };
+      const user = { role: "user" as const, content, timestamp: received };
       const ownerPriority = () => owner && access.isOwner(target);
-      const authorized = () => sessions.get(key) === current && current.expires > now() && access.isOwner(target) === owner;
       function checkAccess() {
-        if (!authorized()) throw new Error("会话授权已变更");
+        if (!authorized() || now() >= validUntil) throw new Error("会话授权已变更或上下文已过期");
       }
       const runTools = tools.map((tool): AgentTool => ({
         ...tool,
@@ -154,7 +196,7 @@ export function createChat(
       let result: Extract<Message, { role: "assistant" }> | undefined;
       try {
         const messages = await runAgentLoop([user], {
-          messages: [{ role: "system", content: persona, timestamp: 0 }, ...structuredClone(current.history)],
+          messages: [{ role: "system", content: persona, timestamp: 0 }, ...structuredClone(history)],
           tools: runTools,
         }, { model: provider.model, apiKey: provider.apiKey, maxTokens: 1024, convertToLlm: m => m },
         () => {}, signal, (model, context, options) => {
@@ -175,12 +217,17 @@ export function createChat(
         timer.abort();
       }
       if (cancelled.aborted || !authorized()) return;
+      if (now() >= validUntil) return reply(clarify);
       const answer = result?.content.filter(c => c.type === "text").map(c => c.text).join("").trim();
       if (!result || !answer || signal.aborted || !allowed(answer)) return reply(failure);
-      await reply(answer);
-      const clean = { ...result, content: [{ type: "text" as const, text: answer }] };
-      current.history = [...current.history, user, clean].slice(-4);
-      current.expires = now() + 900_000;
+      const answerIndex = await reply(answer);
+      const clean: Turn["answer"] = { ...result, content: [{ type: "text", text: answer }] };
+      current.history.push({
+        messageId, indices: batch.indices, answerIndex: answerIndex || undefined,
+        rootId: selected.at(-1)?.rootId ?? messageId, question: user, answer: clean,
+      });
+      current.history = current.history.slice(target.scene === "group" ? -32 : -2);
+      current.expires = now() + lifetime;
     }
   }
 

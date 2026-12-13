@@ -41,7 +41,7 @@
 
 1. [#2](https://github.com/ATRI-KWAII/PQbot/issues/2) 已合入并关闭。未配置模型时腾讯 SDK 入口只响应明确的 `/help`，尚待真实账号联调。身份查询和 `/probe` 目前仅用于离线回放。
 2. [#15 登录管理面板](https://github.com/ATRI-KWAII/PQbot/issues/15)可以同时开始，通过浏览器验证独立登录和匿名拒绝。
-3. 后续优先验证交流对象识别、上下文压缩和遗忘。每个 Issue 的原生阻塞项关闭后再接手相应功能。
+3. [#7 群内追问](https://github.com/ATRI-KWAII/PQbot/issues/7)已覆盖本人引用和本地澄清。后续按实时阻塞关系接手 [#8 群聊参与](https://github.com/ATRI-KWAII/PQbot/issues/8)、[#9 压缩与遗忘](https://github.com/ATRI-KWAII/PQbot/issues/9)。当前不主动接话或生成摘要。
 
 ## 尚未实施
 
@@ -56,3 +56,13 @@
 [#6 并发与中断](https://github.com/ATRI-KWAII/PQbot/issues/6) 在 QQ 聊天入口启用会话排队、短消息合并、Owner 私聊优先、模型与工具独立限流，以及 `/cancel`、`/stop` 和 Owner 私聊 `/stats`。用 `npm ci --ignore-scripts`、`npm run check` 复验。单独运行 `node --experimental-strip-types --test tests/scheduling.test.ts`，以可控时钟、合成 QQ 事件、真实 Pi 循环和挂起的替身模型及工具验证顺序、优先级、限流统计、释放名额和迟到结果抑制。
 
 真实 QQ 未连接。真实 DeepSeek 未调用。服务器未部署或验证。浏览器未验证。实际工具尚未接入 QQ，接入时需验证其中止行为和自身授权检查。
+
+## 复验 #7
+
+[#7 找准回复对象](https://github.com/ATRI-KWAII/PQbot/issues/7)使用[群内追问规则](README.zh-CN.md#离线回放群内追问)，只关联同一成员本人在本群的成功问答。引用他人时在本地提示补充。普通群聊和面向他人的消息不触发命令。
+
+- 干净检出运行 `npm ci --ignore-scripts`、`npm run check`。单独运行 `node --experimental-strip-types --test tests/attention.test.ts tests/qq-attention.test.ts` 复验指向、预算、过期、撤回、重复投递、连续补充和本地网关。
+- `npm run replay:group` 的最后一次模型请求仅含共享人格、线程池原问答和当前追问。当前群收到一次 `follow-up` 回答，`other-quote` 只收到补充提示。用 `npm run replay` 复验 #2 的 6 行帮助指令样本。
+- [网关测试](tests/qq-attention.test.ts)通过本机 HTTP 和 WebSocket 检查真实腾讯 SDK、Pi 循环和 DeepSeek 适配器。核对被动回包与展示引用都指向当前追问，引用预览、群和成员标识不进模型。
+
+真实 QQ 未连接，待在获准测试群核对引用索引及客户端展示。真实 DeepSeek 未调用。服务器未部署或验证。浏览器未验证。

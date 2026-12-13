@@ -3,18 +3,28 @@ import { QQBot, type QQBotInboundMessage } from "@tencent-connect/qqbot-nodejs";
 import { createHelpHandler } from "./help.ts";
 
 function toEvent(appId: string, msg: QQBotInboundMessage, groups: Set<string>) {
+  if (typeof msg.content !== "string" || msg.author.isBot) return;
+  if (msg.attachments != null && (!Array.isArray(msg.attachments) || msg.attachments.length)) return;
   const common = {
     appId, messageId: msg.messageId, text: msg.content,
     quoted: msg.msgType === 103 || msg.refMsgIdx != null,
-    attachments: msg.attachments ?? [],
   };
   if (msg.kind === "c2c") return { ...common, scene: "private", userId: msg.author.id };
-  if (msg.kind !== "group" || !msg.groupOpenid || msg.author.isBot) return;
+  if (msg.kind !== "group" || !msg.groupOpenid) return;
   const at = msg.rawEventType === "GROUP_AT_MESSAGE_CREATE";
   if (!at && !groups.has(msg.groupOpenid)) return;
+  const mentions = msg.mentions ?? [];
+  if (!Array.isArray(mentions)) return;
+  const self = mentions.find(m => m?.is_you === true);
+  // 全量事件可能在正文保留提及。只有 SDK 确认是本机器人的前缀才可移除。
+  const prefix = typeof self?.member_openid === "string" && `<@${self.member_openid}>`;
+  const text = msg.content.trimStart();
   return {
     ...common, scene: "group", groupId: msg.groupOpenid, memberId: msg.author.id,
-    mentionsBot: at || Array.isArray(msg.mentions) && msg.mentions.some(m => m?.is_you === true) === true,
+    msgIdx: msg.msgIdx, refMsgIdx: msg.refMsgIdx,
+    text: prefix && text.startsWith(prefix) ? text.slice(prefix.length) : text,
+    mentionsBot: at || !!self,
+    mentionsOthers: mentions.some(m => m?.is_you !== true || m.scope === "all"),
   };
 }
 
@@ -23,6 +33,7 @@ export async function runQQ(
   log: (status: string) => void,
   signal?: AbortSignal,
   endpoints?: { baseUrl: string; tokenBaseUrl: string },
+  provider?: Parameters<typeof createChat>[0],
 ) {
   const appId = env.QQBOT_APP_ID?.trim();
   const appSecret = env.QQBOT_APP_SECRET?.trim();
@@ -34,11 +45,16 @@ export async function runQQ(
   const groups = new Set(env.QQBOT_FULL_GROUPS?.split(",").map(s => s.trim()).filter(Boolean));
   try {
     const bot = new QQBot({ appId, appSecret, ...endpoints, intents: 1 << 25 });
-    const send: Parameters<typeof createChat>[1] = async (target, replyTo, text) => {
-      const peer = target.scene === "private"
-        ? { scope: "c2c" as const, targetId: target.userId }
-        : { scope: "group" as const, targetId: target.groupId };
-      await bot.sendText({ ...peer, msgId: replyTo }, text);
+    const send: Parameters<typeof createChat>[1] = async (target, replyTo, text, msgIdx) => {
+      if (target.scene === "private") {
+        await bot.sendText({ scope: "c2c", targetId: target.userId, msgId: replyTo }, text);
+        return;
+      }
+      const sent = await bot.send({
+        target: { scope: "group", targetId: target.groupId, msgId: replyTo }, content: text,
+        messageReference: msgIdx ? { message_id: msgIdx } : undefined,
+      });
+      return sent.ext_info?.ref_idx;
     };
     const failed = () => log("回复失败");
     const handle = createHelpHandler(({target, replyTo, text}) => {
@@ -46,18 +62,19 @@ export async function runQQ(
     });
     const authorized = new Set(env.QQBOT_CHAT_GROUPS?.split(",").map(s => s.trim()).filter(Boolean));
     const key = env.DEEPSEEK_API_KEY?.trim();
-    const chat = key ? createChat(deepSeek(key), send, authorized, env.QQBOT_OWNER_FILE) : undefined;
+    const model = provider ?? (key ? deepSeek(key) : undefined);
+    const chat = model ? createChat(model, send, authorized, env.QQBOT_OWNER_FILE) : undefined;
     bot.on("ready", () => log("QQ 已连接"));
     bot.on("resumed", () => log("QQ 已恢复"));
     bot.on("error", () => log("QQ 连接异常，请检查网络及认证配置"));
     bot.on("message", (_, msg) => {
       const event = toEvent(appId, msg, groups);
       // 全量事件可能早于同一条 @ 到达。只让明确请求占用去重记录。
-      if (typeof event?.text !== "string" || event.quoted || event.attachments.length) return;
-      if ("mentionsBot" in event && !event.mentionsBot) return;
+      if (!event) return;
+      if ("mentionsBot" in event && (!event.mentionsBot || event.mentionsOthers)) return;
       if (chat && (!("groupId" in event) || authorized.has(event.groupId!))) {
-        if (!msg.author.isBot && (msg.msgType == null || msg.msgType === 0)) void chat(event).catch(failed);
-      } else if (event.text.trim() === "/help") handle(event);
+        if (msg.msgType == null || msg.msgType === 0 || msg.msgType === 103) void chat(event).catch(failed);
+      } else if (!event.quoted && event.text.trim() === "/help") handle(event);
     });
     await bot.start(signal);
     return true;

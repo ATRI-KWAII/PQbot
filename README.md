@@ -31,6 +31,12 @@ The [six synthetic events](examples/replay.jsonl) produce three simulated replie
 
 Copy the sample to `demo.local.jsonl` and run `npm run replay -- demo.local.jsonl`, or pipe UTF-8 JSONL into `npm run replay -- -`. Use invented IDs only, since the output includes them. Set `mentionsBot` to a boolean for groups and put just the command in `text`. Blank lines are skipped. Malformed records leave later lines unaffected. Deduplication lasts one run and is scoped to the application, scene and private user or group. Replay uses no network, model or credentials.
 
+## Replay an interrupted group discussion
+
+Run `npm run replay:group` to inspect the final model input and two replies in a [synthetic example](examples/group.ts). The Pi loop uses an in-memory model. The quoted question about thread pools survives intervening lunch plans. The reply targets the current follow-up, and quoting another member results in a local clarification.
+
+In an authorized group, explicitly mention only the bot with `/agree`, then with each `/ask`. You can quote your own question or its reply. Each member's buffer holds up to 32 successful turns for 15 minutes. Without a quote, the bot looks for matching words in recent questions or a single recent topic for a short follow-up. It asks for clarification when ambiguous. The initial text input is capped at 10 KiB, including the persona, current question and up to two related turns. See the [selection rules](README.zh-CN.md#离线回放群内追问).
+
 ## Test QQ delivery
 
 Set `QQBOT_APP_ID` and `QQBOT_APP_SECRET` privately and run `npm run qq` with a test bot. Send `/help` in a private chat or explicitly mention the bot with `/help` in a group. To process full group events, list only authorized group OpenIDs in `QQBOT_FULL_GROUPS`, separated by commas. Leave it unset to ignore full group events. See the [verification steps](HANDOFF.md#复验-3).
@@ -43,7 +49,7 @@ The three `/whoami` replies show Owner, Social and Social. Only the owner's `/pr
 
 ## How a conversation should work
 
-A question about a thread pool lands between lunch plans and an earlier reply. PQbot uses the sender, mentions and reply chain to pick the right context. It may stay silent. Useful interrupted discussions can be summarized, and unrelated chatter expires.
+Future work includes deciding when to participate in authorized group discussions and summarizing useful interrupted topics.
 
 | Where you speak | Mode | Planned capabilities |
 | --- | --- | --- |
