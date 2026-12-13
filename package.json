@@ -13,6 +13,7 @@
     "node": ">=22.19.0"
   },
   "scripts": {
+    "replay": "node --experimental-strip-types src/replay.ts",
     "check": "tsc --noEmit && node --experimental-strip-types --test tests/*.test.ts"
   },
   "dependencies": {

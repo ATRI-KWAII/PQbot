@@ -6,7 +6,7 @@
 
 ## 目前能验证什么
 
-项目已立项。仓库已提供 Node.js / TypeScript 工程、依赖锁、测试和设计文档。现在可以验证腾讯 SDK 加载和 Pi 原生循环的离线问答。真实 QQ 收发、DeepSeek、群聊逻辑、服务器运维和管理面板均待实现。
+可以离线回放合成 QQ 消息，验证帮助指令、原会话回包和重复投递。测试还覆盖腾讯 SDK 加载和 Pi 原生循环的内存模型问答。真实 QQ 收发、DeepSeek、群聊决策、服务器运维和管理面板均待实现。
 
 准备 Git、npm 和 Node.js 22.19 以上版本，推荐 Node.js 24。首次安装会联网，检查过程无需账号、密钥或外部模型。
 
@@ -17,7 +17,31 @@ npm ci --ignore-scripts
 npm run check
 ```
 
-预期结果为类型检查成功，两项依赖测试通过。测试采用 Pi 内存模型，不会向 QQ 发消息。
+预期类型检查、依赖测试和回放测试全部通过。
+
+## 离线回放 QQ 对话
+
+安装依赖后，在仓库根目录运行以下命令。回放只读本地合成数据，不联网，也不需要模型或 QQ 账号。
+
+```sh
+npm run replay
+```
+
+[默认样本](examples/replay.jsonl)有 6 行。每行输出一条 JSON 记录，`line` 对应输入行号。`sent` 显示模拟发送的目标、原消息 ID 和回包正文，`silent` 说明为何没有发送。
+
+| 行 | 输入 | 预期结果 |
+| --- | --- | --- |
+| 1、2 | 私聊和群 @ 均发送 `/help`，消息 ID 同为 `m1` | 分别回复 `user-a` 和 `group-a` |
+| 3 | 群内发送 `/help`，未 @ 机器人 | `not-mentioned` |
+| 4 | 重投第一行 | `duplicate` |
+| 5、6 | 缺少私聊用户标识，随后收到有效私聊 | 先记录 `invalid-event`，再回复 `user-b` |
+
+要试自己的合成数据，可将样本复制为 `demo.local.jsonl`，运行 `npm run replay -- demo.local.jsonl`。也可用 `npm run replay -- -` 从标准输入读取。只使用虚构标识，输出会显示会话和消息 ID。
+
+- 输入为 UTF-8 JSONL，每行一个合成事件，空行跳过。损坏的 JSON 记为 `invalid-json`，字段无效记为 `invalid-event`，均继续处理下一行。
+- 每条事件都需要非空字符串 `appId`、`messageId` 和 `text`。`scene` 为 `private` 时提供 `userId`，为 `group` 时提供 `groupId`、`memberId` 和布尔值 `mentionsBot`。身份标识使用非空字符串，两种场景的身份字段不能混用。
+- `text` 只写正文，真实提及由合成字段 `mentionsBot` 模拟。私聊或明确 @ 机器人的群消息去除首尾空白后，只有完整的 `/help` 触发回复，其他正文记为 `not-help`。
+- 每次回放独立去重。同一应用、同一场景、同一私聊用户或群内，相同消息 ID 只处理一次。无效事件不占用消息 ID。
 
 ## 计划中的交互
 
@@ -33,6 +57,6 @@ npm run check
 
 ## 如何参与
 
-从 [首版父 Issue](https://github.com/ATRI-KWAII/PQbot/issues/1) 查看进度。初始可并行工作为 [离线回放](https://github.com/ATRI-KWAII/PQbot/issues/2) 和 [管理面板登录](https://github.com/ATRI-KWAII/PQbot/issues/15)。开工前核对实时阻塞项与负责人。
+从 [首版父 Issue](https://github.com/ATRI-KWAII/PQbot/issues/1) 查看进度。开工前核对实时阻塞项与负责人。
 
 请阅读[贡献说明](CONTRIBUTING.md)、[术语表](GLOSSARY.md)、[安全说明](SECURITY.md)和[平台调研](docs/research.md)。项目独立开发，与腾讯无隶属关系。

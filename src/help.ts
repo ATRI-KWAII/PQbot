@@ -1,0 +1,47 @@
+type Target =
+  | { appId: string; scene: "private"; userId: string }
+  | { appId: string; scene: "group"; groupId: string };
+
+type Reply = { target: Target; replyTo: string; text: string };
+
+function nonBlank(value: unknown): value is string {
+  return typeof value === "string" && value.trim().length > 0;
+}
+
+function parseMessage(event: unknown) {
+  if (!event || typeof event !== "object" || Array.isArray(event)) return;
+  const { appId, scene, messageId, text, userId, groupId, memberId, mentionsBot } =
+    event as Record<string, unknown>;
+  if (!nonBlank(appId) || !nonBlank(messageId) || !nonBlank(text)) return;
+
+  if (scene === "private") {
+    if (!nonBlank(userId) || groupId !== undefined || memberId !== undefined) return;
+    const target: Target = { appId, scene, userId };
+    return { target, messageId, text, addressed: true };
+  }
+  if (scene === "group") {
+    if (!nonBlank(groupId) || !nonBlank(memberId) || userId !== undefined) return;
+    if (typeof mentionsBot !== "boolean") return;
+    const target: Target = { appId, scene, groupId };
+    return { target, messageId, text, addressed: mentionsBot };
+  }
+}
+
+export function createHelpHandler(send: (reply: Reply) => void) {
+  const seen = new Set<string>();
+
+  return function handle(event: unknown) {
+    const message = parseMessage(event);
+    if (!message) return "invalid-event";
+    const { target, messageId, text, addressed } = message;
+
+    // 群 @ 与普通群消息共享会话，重投时不按成员或提及方式另算一次。
+    const key = JSON.stringify([target, messageId]);
+    if (seen.has(key)) return "duplicate";
+    seen.add(key);
+
+    if (!addressed) return "not-mentioned";
+    if (text.trim() !== "/help") return "not-help";
+    send({ target, replyTo: messageId, text: "PQbot 帮助：私聊发送 /help，或在群里 @我并发送 /help。" });
+  };
+}

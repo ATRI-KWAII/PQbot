@@ -1,0 +1,6 @@
+{"appId":"demo","scene":"private","userId":"user-a","messageId":"m1","text":"/help"}
+{"appId":"demo","scene":"group","groupId":"group-a","memberId":"member-a","mentionsBot":true,"messageId":"m1","text":"/help"}
+{"appId":"demo","scene":"group","groupId":"group-a","memberId":"member-b","mentionsBot":false,"messageId":"m2","text":"/help"}
+{"appId":"demo","scene":"private","userId":"user-a","messageId":"m1","text":"/help"}
+{"appId":"demo","scene":"private","messageId":"m3","text":"/help"}
+{"appId":"demo","scene":"private","userId":"user-b","messageId":"m3","text":"/help"}
