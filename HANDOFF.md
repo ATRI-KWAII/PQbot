@@ -39,9 +39,9 @@
 
 先核对 `git status -sb`、`git remote -v` 及 [GitHub Issues](https://github.com/ATRI-KWAII/PQbot/issues)。遵循 [AGENTS.md](AGENTS.md)。不把公开规格中的目标写成现有功能。
 
-1. [#2](https://github.com/ATRI-KWAII/PQbot/issues/2) 已合入并关闭。未配置模型时腾讯 SDK 入口只响应明确的 `/help`，尚待真实账号联调。身份查询和 `/probe` 目前仅用于离线回放。
+1. [#2](https://github.com/ATRI-KWAII/PQbot/issues/2) 已合入并关闭。未配置模型和群聊参与时腾讯 SDK 入口只响应明确的 `/help`，尚待真实账号联调。身份查询和 `/probe` 目前仅用于离线回放。
 2. [#15 登录管理面板](https://github.com/ATRI-KWAII/PQbot/issues/15)可以同时开始，通过浏览器验证独立登录和匿名拒绝。
-3. [#7 群内追问](https://github.com/ATRI-KWAII/PQbot/issues/7)已覆盖本人引用和本地澄清。后续按实时阻塞关系接手 [#8 群聊参与](https://github.com/ATRI-KWAII/PQbot/issues/8)。当前不主动接话。#9 已有受控回放，见下文。
+3. [#7 群内追问](https://github.com/ATRI-KWAII/PQbot/issues/7)已覆盖本人引用和本地澄清。[#8 群聊参与](https://github.com/ATRI-KWAII/PQbot/issues/8)已覆盖可选接话与主动开题。[#9 压缩与遗忘](https://github.com/ATRI-KWAII/PQbot/issues/9)已有受控回放，见下文。
 
 ## 尚未实施
 
@@ -85,3 +85,11 @@
 - Node.js 24.10.0 干净检出运行 `npm ci --ignore-scripts`、`npm run check`。单独运行 `node --experimental-strip-types --test tests/summary.test.ts` 可检查容量淘汰、到期、引用冲突、隔离、撤回、删除及失败降级。
 - `npm run replay:summary` 用同一组消息打断讨论并插入 34 轮闲聊。两组各请求摘要 1 次，最大输入均为 1059 字节。第 6 分钟按话题追问时成功组输入 352 字节，失败组 147 字节。连同引用追问，分别命中 2/2、0/2。第 15 分钟两组输入均为 147 字节，旧内容均未命中。命中由受控模型读取实际输入判定，不能推断真实摘要质量。
 - 真实 QQ 未连接，真实 DeepSeek 未调用，服务器未验证，浏览器未验证。待在授权环境验证摘要结构、关键词误判及同群排队延迟。未接入 QQ 单条消息撤回事件。
+
+## 复验 #8
+
+[#8 选择何时参与群聊](https://github.com/ATRI-KWAII/PQbot/issues/8) 默认关闭。[配置与示例](README.zh-CN.md#选择何时参与群聊)区分全量接收、接话和主动消息。只使用受信文件内经部署者核实的公开信息。首版按字面匹配公开问题，不判断复杂语义，不自动采集来源。
+
+- Node.js 24.10.0、npm 11.6.1 下运行 `npm ci --ignore-scripts`、`npm run check`。单独复验用 `node --experimental-strip-types --test tests/participation.test.ts tests/qq-participation.test.ts`。
+- [合成回放](tests/participation.test.ts)使用可控时间，检查撤销主动权限、独立群配置、机器人、刷屏、过期、去重、冷却和脱敏日志。[本地网关](tests/qq-participation.test.ts)使用真实腾讯 SDK，核对一条无引用主动消息、一条指向当前提问的接话、同群两条明确命令回包。普通聊天没有发往模型。
+- 真实 QQ 未连接。待在获准测试群核对时间戳、机器人标识、被动回复条件、主动消息额度和展示。真实 DeepSeek 未调用。服务器未部署或验证。浏览器未验证。

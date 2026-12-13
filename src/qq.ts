@@ -1,3 +1,4 @@
+import { createParticipation } from "./participation.ts";
 import { createChat, deepSeek } from "./chat.ts";
 import { QQBot, type QQBotInboundMessage } from "@tencent-connect/qqbot-nodejs";
 import { createHelpHandler } from "./help.ts";
@@ -60,6 +61,7 @@ export async function runQQ(
       return false;
     }
   }
+  let poll: NodeJS.Timeout | undefined;
   try {
     const bot = new QQBot({ appId, appSecret, ...endpoints, intents: 1 << 25 });
     const send: Parameters<typeof createChat>[1] = async (target, replyTo, text, msgIdx) => {
@@ -80,16 +82,47 @@ export async function runQQ(
     const authorized = groupList(env.QQBOT_CHAT_GROUPS);
     const model = provider ?? (key ? deepSeek(key) : undefined);
     const chat = model ? createChat(model, send, authorized, env.QQBOT_OWNER_FILE, { memory }) : undefined;
-    bot.on("ready", () => log("QQ 已连接"));
+    const pending = new Map<string, number>();
+    const file = env.QQBOT_UPDATES_FILE?.trim();
+    const participation = file && createParticipation({
+      appId, path: file, full: groups, log,
+      participate: groupList(env.QQBOT_PARTICIPATE_GROUPS),
+      proactive: groupList(env.QQBOT_PROACTIVE_GROUPS),
+      busy: group => pending.has(group),
+      send: (groupId, body, replyTo, index) => replyTo
+        ? send({ scene: "group", appId, groupId }, replyTo, body, index)
+        : bot.sendText({ scope: "group", targetId: groupId }, body),
+    });
+    bot.on("ready", () => {
+      log("QQ 已连接");
+      if (participation && !poll) {
+        participation.refresh();
+        poll = setInterval(participation.refresh, 5000);
+      }
+    });
     bot.on("resumed", () => log("QQ 已恢复"));
     bot.on("error", () => log("QQ 连接异常，请检查网络及认证配置"));
     bot.on("message", (_, msg) => {
+      if (participation && msg.kind === "group" && msg.groupOpenid &&
+          msg.rawEventType === "GROUP_MESSAGE_CREATE" && Array.isArray(msg.mentions ?? []) &&
+          !msg.mentions?.some(m => m?.is_you === true)) {
+        participation.receive(msg.groupOpenid, msg);
+        return;
+      }
       const event = toEvent(appId, msg, groups);
       // 全量事件可能早于同一条 @ 到达。只让明确请求占用去重记录。
       if (!event) return;
       if ("mentionsBot" in event && (!event.mentionsBot || event.mentionsOthers)) return;
       if (chat && (!("groupId" in event) || authorized.has(event.groupId!))) {
-        if (msg.msgType == null || msg.msgType === 0 || msg.msgType === 103) void chat(event).catch(failed);
+        if (msg.msgType != null && msg.msgType !== 0 && msg.msgType !== 103) return;
+        const group = "groupId" in event ? event.groupId : undefined;
+        if (group) pending.set(group, (pending.get(group) ?? 0) + 1);
+        void chat(event).catch(failed).finally(() => {
+          if (!group) return;
+          const count = pending.get(group)! - 1;
+          if (count) pending.set(group, count);
+          else pending.delete(group);
+        });
       } else if (!event.quoted && event.text.trim() === "/help") handle(event);
     });
     await bot.start(signal);
@@ -98,6 +131,7 @@ export async function runQQ(
     log("QQ 认证或连接失败，请检查 QQBOT_APP_ID、QQBOT_APP_SECRET 和网络");
     return false;
   } finally {
+    clearInterval(poll);
     memory?.close();
   }
 }

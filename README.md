@@ -59,7 +59,7 @@ For example, send `/ask 我喜欢用 Java 举例。` and then `/ask 举例说明
 
 Group consent includes on-demand summarization of your own discussions by DeepSeek. Up to eight in-memory summaries per member and group can restore an interrupted topic within the same 10 KiB input budget. They expire with their earliest source, within 15 minutes. Run `npm run replay:summary` to compare successful and failed compression. See the [retention rules](README.zh-CN.md#话题压缩与遗忘).
 
-Future work includes deciding when to participate in authorized group discussions.
+[Selective group participation](README.zh-CN.md#选择何时参与群聊) is off by default. List a group in both `QQBOT_FULL_GROUPS` and `QQBOT_PARTICIPATE_GROUPS` to match open questions against a trusted local `QQBOT_UPDATES_FILE`. Ordinary messages stay local. Proactive posts also require `QQBOT_PROACTIVE_GROUPS` and a fresh, sourced update explicitly marked for announcement after startup.
 
 | Where you speak | Mode | Planned capabilities |
 | --- | --- | --- |
