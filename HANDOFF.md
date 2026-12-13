@@ -93,3 +93,11 @@
 - Node.js 24.10.0、npm 11.6.1 下运行 `npm ci --ignore-scripts`、`npm run check`。单独复验用 `node --experimental-strip-types --test tests/participation.test.ts tests/qq-participation.test.ts`。
 - [合成回放](tests/participation.test.ts)使用可控时间，检查撤销主动权限、独立群配置、机器人、刷屏、过期、去重、冷却和脱敏日志。[本地网关](tests/qq-participation.test.ts)使用真实腾讯 SDK，核对一条无引用主动消息、一条指向当前提问的接话、同群两条明确命令回包。普通聊天没有发往模型。
 - 真实 QQ 未连接。待在获准测试群核对时间戳、机器人标识、被动回复条件、主动消息额度和展示。真实 DeepSeek 未调用。服务器未部署或验证。浏览器未验证。
+
+## 复验 #11
+
+[#11 搜索公开网页](https://github.com/ATRI-KWAII/PQbot/issues/11) 已接入聊天入口。[配置与授权](README.zh-CN.md#搜索公开网页)默认关闭。搜索轮次只提供无参数的 Pi 搜索工具，Owner 私聊也不携带其他工具。普通对话不自动外发搜索词。
+
+- Node.js 24.10.0 干净安装 `npm ci --ignore-scripts` 后运行 `npm run check`，类型检查和 68 项测试通过。
+- `node --experimental-strip-types --test tests/search.test.ts` 复验 6 项。合成 QQ 事件经过真实 Pi 循环，替换模型、DNS 和 HTTPS 传输。覆盖双来源及最终地址、关键词隔离、跳过检索、伪造引用、空结果、超时、撤回、受限地址、跳转和网页诱导。未使用真实运维目标。
+- 真实 QQ 未连接，真实 DeepSeek 未调用，服务器未部署或验证，浏览器未验证。实际搜索端点、DNS、TLS 和公网网页未联调。待在获准环境按配置示例核对端点返回格式、引用质量及 QQ 链接展示。

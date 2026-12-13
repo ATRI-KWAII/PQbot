@@ -1,3 +1,4 @@
+import { webSearch } from "./search.ts";
 import { createParticipation } from "./participation.ts";
 import { createChat, deepSeek } from "./chat.ts";
 import { QQBot, type QQBotInboundMessage } from "@tencent-connect/qqbot-nodejs";
@@ -81,7 +82,9 @@ export async function runQQ(
     });
     const authorized = groupList(env.QQBOT_CHAT_GROUPS);
     const model = provider ?? (key ? deepSeek(key) : undefined);
-    const chat = model ? createChat(model, send, authorized, env.QQBOT_OWNER_FILE, { memory }) : undefined;
+    const endpoint = env.QQBOT_SEARCH_URL?.trim();
+    const search = endpoint ? { lookup: webSearch(endpoint), groups: groupList(env.QQBOT_SEARCH_GROUPS) } : undefined;
+    const chat = model ? createChat(model, send, authorized, env.QQBOT_OWNER_FILE, { memory, search }) : undefined;
     const pending = new Map<string, number>();
     const file = env.QQBOT_UPDATES_FILE?.trim();
     const participation = file && createParticipation({

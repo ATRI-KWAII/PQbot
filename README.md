@@ -74,3 +74,7 @@ Both modes reuse Pi's Agent Loop. Tool authority, conversations and memories sta
 The [parent issue](https://github.com/ATRI-KWAII/PQbot/issues/1) tracks the first release. Check live blockers and assignments before starting.
 
 PQbot is an independent community project. Source and synthetic examples are public. Keep your credentials, chat data and private workspace local.
+
+## Public web search
+
+Search is off by default. Configure an approved HTTPS JSON endpoint with `QQBOT_SEARCH_URL`. Groups need both `QQBOT_CHAT_GROUPS` and `QQBOT_SEARCH_GROUPS`. After `/agree`, use `/search Node versions | Compare release dates` to authorize one lookup. Only the keywords before the separator go to the search service. DeepSeek receives the current request and any page excerpts. Ordinary `/ask` turns cannot search. See the [endpoint contract and privacy limits](README.zh-CN.md#搜索公开网页).
