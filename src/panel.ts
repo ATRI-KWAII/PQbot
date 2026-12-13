@@ -2,14 +2,17 @@ import { randomBytes, timingSafeEqual } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { once } from "node:events";
-import { page } from "./panel-page.ts";
+import { page, inspectionPage, inspectionQuery } from "./panel-page.ts";
+import { createInspection, type InspectionStore } from "./inspection.ts";
 
 export type Status = "online" | "offline" | "unconfigured";
 const lifetime = 30 * 60_000;
 const randomKey = () => randomBytes(32).toString("hex");
 const keyFile = "credentials/panel.key";
 
-export async function listenPanel(key: string, status: () => Status, port = 8787) {
+export async function listenPanel(key: string, status: () => Status, port = 8787, {
+  inspection = createInspection(), now = Date.now,
+}: { inspection?: InspectionStore; now?: () => number } = {}) {
   if (!/^[a-f0-9]{64}$/.test(key)) throw new Error("Invalid panel key");
   const sessions = new Map<string, number>();
   let origin: string;
@@ -29,14 +32,24 @@ export async function listenPanel(key: string, status: () => Status, port = 8787
     if ("http://" + req.headers.host !== origin) return reply(403);
 
     const id = req.headers.cookie?.match(/(?:^|;\s*)pq_session=([a-f0-9]{64})(?:;|$)/)?.[1];
-    const now = Date.now();
-    for (const [token, expiry] of sessions) if (expiry <= now) sessions.delete(token);
+    const time = now();
+    for (const [token, expiry] of sessions) if (expiry <= time) sessions.delete(token);
     const active = id && sessions.has(id);
     if (req.method === "GET") {
       if (req.url === "/") return reply(200, page(active ? status() : undefined));
       if (req.url === "/api/status") {
         if (!active) return reply(401);
         return reply(200, JSON.stringify({ status: status() }), "application/json");
+      }
+      const url = req.url ?? "";
+      const queryAt = url.indexOf("?");
+      const path = queryAt < 0 ? url : url.slice(0, queryAt);
+      if (path === "/inspection" || path === "/api/inspection") {
+        if (!active) return reply(401, path === "/inspection" ? page() : "");
+        const data = inspectionQuery(inspection, new URLSearchParams(queryAt < 0 ? "" : url.slice(queryAt + 1)));
+        if (!data) return reply(400, "筛选条件无效。", "text/plain");
+        return path === "/inspection" ? reply(200, inspectionPage(data))
+          : reply(200, JSON.stringify({ concurrency: data.concurrency, entries: data.entries }), "application/json");
       }
       return reply(404);
     }
@@ -66,7 +79,7 @@ export async function listenPanel(key: string, status: () => Status, port = 8787
     if (id) sessions.delete(id);
     if (sessions.size >= 16) sessions.delete(sessions.keys().next().value!);
     const token = randomKey();
-    sessions.set(token, Date.now() + lifetime);
+    sessions.set(token, now() + lifetime);
     cookie(token, lifetime / 1000);
     redirect();
   });
@@ -89,12 +102,13 @@ if (import.meta.main) {
       if (mode && mode !== "--with-qq") throw new Error("Unknown option");
       let connected = () => false;
       const enabled = mode === "--with-qq" && process.env.QQBOT_APP_ID?.trim() && process.env.QQBOT_APP_SECRET?.trim();
+      const inspection = createInspection();
       const { origin } = await listenPanel(readFileSync(keyFile, "utf8"),
-        () => !enabled ? "unconfigured" : connected() ? "online" : "offline");
+        () => !enabled ? "unconfigured" : connected() ? "online" : "offline", 8787, { inspection });
       console.log("管理面板 " + origin);
       if (enabled) {
         const { runQQ } = await import("./qq.ts");
-        await runQQ(process.env, console.error, undefined, undefined, undefined, read => { connected = read; });
+        await runQQ(process.env, console.error, undefined, undefined, undefined, read => { connected = read; }, inspection);
       }
     }
   } catch {

@@ -1,3 +1,4 @@
+import { createInspection } from "../src/inspection.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { fauxAssistantMessage } from "@earendil-works/pi-ai";
@@ -30,7 +31,8 @@ test("同一高峰回放仅压缩一次，原文淘汰后按主题和旧回复�
 
 test("长时间安静后同成员可恢复，其他成员及跨群不可见，撤回后不能恢复", async () => {
   let time = 0;
-  const { send, model, requests } = replay({ now: () => time });
+  const inspection = createInspection(() => time);
+  const { send, model, requests } = replay({ inspection, now: () => time });
   model.setResponses(["动态扩容", "压测", digest, "未知", "未知", "恢复", "未知"].map(s => fauxAssistantMessage(s)));
   await send("join", "/agree");
   await send("root", "/ask " + proposal);
@@ -43,6 +45,10 @@ test("长时间安静后同成员可恢复，其他成员及跨群不可见，�
   }
   await send("mine", "/ask 线程池进度");
   assert.match(JSON.stringify(requests.at(-1)), /峰值延迟/);
+  const entries = inspection.read().entries;
+  assert.equal(entries[0]?.selected?.summary, true);
+  assert.equal(entries.filter(entry => entry.selected?.summary).length, 1);
+  assert.doesNotMatch(JSON.stringify(entries), /合成背景|峰值延迟/);
   await send("stop", "/stop");
   await send("again", "/agree");
   await send("new", "/ask 线程池进度");

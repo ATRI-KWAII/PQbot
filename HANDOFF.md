@@ -134,3 +134,12 @@
 - Node.js 24.10.0 干净安装 `npm ci --ignore-scripts`，执行 `npm run check`。专项命令 `node --experimental-strip-types --test tests/panel.test.ts tests/qq.test.ts` 验证初始化、拒绝未授权访问、退出撤销及本地模拟网关的认证失败、上线、断线、恢复和停止。
 - 本机 Chrome 设置 `PANEL_BROWSER` 后运行 `npm run panel:browser`。匿名页面无状态，匿名接口 401，写入 403。错误密钥被拒，正确登录后刷新可见三种合成状态，退出重放旧 Cookie 仍被拒。
 - 真实 QQ 未连接。真实 DeepSeek 未调用。服务器仅本机回环，未部署，HTTPS 反向代理待后续验证。浏览器已通过本机 Chrome 验证。
+
+
+## 复验 #16
+
+[#16 检查回复](https://github.com/ATRI-KWAII/PQbot/issues/16)接入原有独立登录面板、QQ 收发路径和 Pi 原生循环。[面板使用说明](README.zh-CN.md#检查回复)包含同进程运行方式、群别名、时间筛选和 Token 可用性语义。
+
+- Node.js 24.10.0、npm 11.6.1 下运行 `npm ci --ignore-scripts`、`npm run check`。本机腾讯 SDK 网关与 DeepSeek 模拟端点复验群引用、跳过、已报告和缺失的 Token。合成测试核对实际模型输入及摘要和成员记忆标记、并发等待和释放。
+- 设置 `PANEL_BROWSER` 指向本机 Chrome，运行 `npm run panel:browser`。覆盖两个群和一个私聊交错回放、按群和 UTC 时间定位、工具状态、匿名及过期拒绝、旧 Cookie 撤销和脱敏。
+- 真实 QQ 未连接。真实 DeepSeek 未调用。服务器仅本机回环，未部署或验证公网 HTTPS。浏览器已在本机 Chrome 验收。#17 面板管理人格与记忆、#18 部署和回滚、#19 综合验收仍待各自交付。

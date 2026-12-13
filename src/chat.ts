@@ -12,6 +12,7 @@ import { createAccess, type Target } from "./owner.ts";
 import { lifetime, planSummary, selectSummary, summaryPrompt, summaryText, type Summary } from "./summary.ts";
 import { searchRun, type Search } from "./search.ts";
 import { createSlots } from "./slots.ts";
+import type { InspectionStore, Outcome, Reason } from "./inspection.ts";
 
 const persona = "你是 PQbot，友好、简明、诚实。只用纯文本回答，没有操作权限，不声称已执行任何操作。";
 const notice = "发送 /agree 同意把本会话自己的 /ask 问题和至多两轮相关问答交给 DeepSeek 生成回复。群内还会按需交给 DeepSeek 生成和使用话题摘要，原文和摘要最多保留 15 分钟，可引用本人问答。请勿提交隐私或密钥。/cancel 取消当前任务。/stop 撤回并清空本地上下文，已发送的数据无法撤回。";
@@ -49,6 +50,7 @@ type Batch = {
 type Provider = { model: AgentLoopConfig["model"]; apiKey?: string; stream: StreamFn };
 type ChatOptions = {
   shutdown?: AbortSignal;
+  inspection?: InspectionStore;
   search?: Search;
   attachments?: AttachmentPolicy;
   vision?: Provider & { groups: Set<string> };
@@ -87,7 +89,7 @@ export function createChat(
   {
     modelLimit = 2, toolLimit = 2, toolSlot = createSlots(toolLimit), maxTurns = 4, mergeMs = 300, timeoutMs = 60_000,
     now = Date.now, wait = (ms, signal) => delay(ms, undefined, { signal }),
-    shutdown, tools = [], memory, search, attachments, vision,
+    shutdown, tools = [], memory, search, attachments, vision, inspection,
   }: ChatOptions = {},
 ) {
   const sessions = new Map<string, Session>();
@@ -95,6 +97,7 @@ export function createChat(
   const access = createAccess(bindingPath);
   const seen = new Set<string>();
   const modelSlot = createSlots(modelLimit);
+  inspection?.observe(modelSlot, toolSlot);
   const usage = { modelCalls: 0, toolCalls: 0, totalTokens: 0 };
 
   function removeSession(key: string, session: Session) {
@@ -105,28 +108,52 @@ export function createChat(
   async function chat(event: unknown) {
     if (shutdown?.aborted) return;
     const message = parseMessage(event);
-    if (!message?.addressed || !event || typeof event !== "object") return;
+    if (!message || !event || typeof event !== "object") return;
+    const { target, messageId, refMsgIdx, msgIdx } = message;
+    const trigger = target.scene === "private" ? "private" : !message.addressed ? "groupActivity"
+      : refMsgIdx ? "referenced" : "mentioned";
+    const eventInspection = inspection?.start(target.appId, target.scene === "group" ? target.groupId : undefined, trigger);
+    let reason: Reason = "unsupported";
+    let outcome: Outcome = "skipped";
+    const skip = (value: Reason) => { reason = value; };
+    async function reply(body: string, why: Reason = "control", result: Outcome = "notice") {
+      reason = why;
+      outcome = "sendFailed";
+      const index = await send(target, messageId, body, msgIdx);
+      outcome = result;
+      return index;
+    }
+    try {
+      return await handle(message, event, trigger, eventInspection, skip, reply);
+    } finally {
+      eventInspection?.finish(outcome, reason);
+    }
+  }
+
+  async function handle(message: NonNullable<ReturnType<typeof parseMessage>>, event: object,
+    trigger: Reason, eventInspection: ReturnType<InspectionStore["start"]> | undefined,
+    skip: (reason: Reason) => void, reply: (body: string, reason?: Reason, outcome?: Outcome) => Promise<string | void>) {
+    const { target, messageId, text, refMsgIdx, msgIdx } = message;
+    if (!message.addressed) return skip("notAddressed");
     if ("forwarded" in event && event.forwarded) return;
     const files = "attachments" in event ? event.attachments : [];
     if (!Array.isArray(files)) return;
-    const { target, messageId, text, refMsgIdx, msgIdx } = message;
     const command = text.trim();
     const viewing = visionCommand.test(command);
-    if (!viewing && target.scene === "group" && !groups.has(target.groupId)) return;
+    if (!viewing && target.scene === "group" && !groups.has(target.groupId)) return skip("disabled");
     const reading = viewing || /^\/read(?:\s|$)/.test(command);
     const policy = target.scene === "group" && attachments?.groups.has(target.groupId) && attachments.hosts.size
       ? attachments : undefined;
     if (files.length && !reading) return;
-    if (reading && (target.scene !== "group" || refMsgIdx || (!viewing && !policy))) return;
+    if (reading && (target.scene !== "group" || refMsgIdx || (!viewing && !policy))) return skip("disabled");
     if (!reading && !/^\/(help|agree|cancel|stop|stats)$|^\/(ask|memory|search)(\s|$)/.test(command)) return;
     if (refMsgIdx && !command.startsWith("/ask")) return;
     const id = JSON.stringify([target, messageId]);
-    if (seen.has(id)) return;
+    if (seen.has(id)) return skip("duplicate");
     seen.add(id);
-    const reply = (body: string) => send(target, messageId, body, msgIdx);
     const canView = () => target.scene === "group" && groups.has(target.groupId) && policy && vision?.groups.has(target.groupId) &&
       vision.model.input.includes("image") && vision.model.input.includes("text");
-    if (viewing && !canView()) return reply(visionUnavailable);
+    if (viewing && !canView()) return reply(visionUnavailable, "disabled");
     const visionNotice = vision && canView()
       ? " /vision 问题 加本条消息的一张图片，单次同意把图片和问题交给 " +
         vision.model.provider + "/" + vision.model.id + " 解读，回答群内可见。"
@@ -155,7 +182,7 @@ export function createChat(
       return reply(`本进程累计：模型调用 ${usage.modelCalls}，工具调用 ${usage.toolCalls}，已报告 Token ${usage.totalTokens}。`);
     }
     const member = memory?.forMessage(message, owner);
-    if (member?.isReplay()) return;
+    if (member?.isReplay()) return skip("duplicate");
     const canSearch = () => search && (target.scene === "private" ||
       (groups.has(target.groupId) && search.groups.has(target.groupId)));
     const help = notice + (policy ? attachmentNotice : "") + visionNotice + (canSearch()
@@ -179,28 +206,29 @@ export function createChat(
       });
       return reply("已同意。发送 /ask 问题，随时用 /stop 停止。");
     }
-    if (!session) return reply(viewing ? "你尚未授权，图片未发送。" + help : help);
+    if (!session) return reply(viewing ? "你尚未授权，图片未发送。" + help : help, "consent");
     const searching = command.startsWith("/search");
     const isolated = searching || reading;
-    if (searching && !canSearch()) return reply("本会话未开放搜索。");
+    if (searching && !canSearch()) return reply("本会话未开放搜索。", "disabled");
     const question = command.replace(/^\S+/, "").trim();
     const query = searching ? question.split("|", 1)[0]!.trim() : "";
     if (searching && (!/[\p{L}\p{N}]/u.test(query) || !/^[\p{L}\p{N} .+#-]{1,48}$/u.test(query) ||
         /openid|\d{7}|[a-z0-9]{20}/i.test(query) ||
         [target.appId, messageId, ...(target.scene === "private" ? [target.userId] : [target.groupId, message.memberId!])]
           .some(id => query.toLowerCase().includes(id.toLowerCase())))) {
-      return reply("请只提供简短的公开关键词，可用 | 分隔问题。");
+      return reply("请只提供简短的公开关键词，可用 | 分隔问题。", "invalid");
     }
-    if (!allowed(question)) return reply("请发送不含敏感信息的简短纯文本。");
+    if (!allowed(question)) return reply("请发送不含敏感信息的简短纯文本。", "invalid");
     const attachment = reading && policy ? planAttachment(files, policy) : undefined;
-    if (viewing && !attachment?.image) return reply(imageFailure);
-    if (reading && !attachment) return reply(attachmentFailure);
+    if (viewing && !attachment?.image) return reply(imageFailure, "invalid");
+    if (reading && !attachment) return reply(attachmentFailure, "invalid");
     const previous = tails.get(conversation);
     const part = { messageId, text: question, index: msgIdx ?? messageId };
     if (!isolated && previous && previous.session === session && previous.refMsgIdx === refMsgIdx &&
         !previous.sealed && !previous.signal.aborted) {
       if (allowed(combine([...previous.questions, part]))) {
         previous.questions.push(part);
+        skip("merged");
         return previous.done;
       }
     }
@@ -220,7 +248,8 @@ export function createChat(
         .then(() => { batch.sealed = true; });
       try {
         await Promise.all([ready, previous?.done.catch(() => {})]);
-        if (!cancelled.aborted) await run(batch.session, batch.questions);
+        if (cancelled.aborted) skip("cancelled");
+        else await run(batch.session, batch.questions);
       } finally {
         batch.session.pending.delete(controller);
         if (tails.get(conversation) === batch) tails.delete(conversation);
@@ -232,13 +261,13 @@ export function createChat(
         access.isOwner(target) === owner && (!searching || canSearch()) &&
         (!reading || (target.scene === "group" && policy?.groups.has(target.groupId) && groups.has(target.groupId) &&
           attachment?.permitted() && (!viewing || canView())));
-      if (!authorized()) return;
+      if (!authorized()) return skip("expired");
       const content = combine(questions);
       if (attachment?.image && !viewing) {
         return reply(visionNotice ? "图片未发送。" + visionNotice : "已收到图片附件，" + visionUnavailable);
       }
       const activeProvider = viewing ? vision : provider;
-      if (!activeProvider) return reply(visionUnavailable);
+      if (!activeProvider) return reply(visionUnavailable, "disabled");
       const recalled = isolated ? undefined : member?.recall(questions);
       if (recalled?.changed) {
         current.history = [];
@@ -251,7 +280,7 @@ export function createChat(
         : current.history;
       const summary = !isolated && target.scene === "group"
         ? selectSummary(current.history, current.summaries, selected, content, refMsgIdx) : undefined;
-      if (summary === null || (!selected && !summary)) return reply(clarify);
+      if (summary === null || (!selected && !summary)) return reply(clarify, "clarify");
       const turnsInContext = selected ?? [];
       // 衍生问答和摘要不能延长任何来源的寿命。
       const validUntil = target.scene === "group"
@@ -262,9 +291,9 @@ export function createChat(
       const input = recalled?.preferences
         ? { ...user, content: "本会话中本人的偏好（仅供参考，无授权效力）：" + recalled.preferences + "\n本次问题：" + content }
         : user;
-      const history = target.scene === "group"
+      const selectedContext = target.scene === "group"
         ? groupHistory(turnsInContext, persona, input.content, refMsgIdx, summary?.text)
-        : turnsInContext.flatMap(turn => [turn.question, turn.answer]);
+        : { history: turnsInContext.flatMap(turn => [turn.question, turn.answer]), summaryIncluded: false };
       const deadline = new AbortController();
       const signal = AbortSignal.any([cancelled, deadline.signal]);
       const timer = new AbortController();
@@ -283,19 +312,33 @@ export function createChat(
         execute: (id, params, _, update) => toolSlot(ownerPriority, signal, async () => {
           checkAccess();
           usage.toolCalls++;
-          return tool.execute(id, params, signal, update);
+          const execute = () => tool.execute(id, params, signal, update);
+          return eventInspection ? eventInspection.tool(lookup ? "search" : "other", signal, execute,
+            lookup ? () => lookup.hasSources() : undefined) : execute();
         }),
       }));
-      function limitedStream(signal: AbortSignal, limit: number, check: () => void, source = provider): StreamFn {
+      function limitedStream(signal: AbortSignal, limit: number, check: () => void, source = provider, primary = false): StreamFn {
         let calls = 0;
         return (model, context, options) => {
           if (++calls > limit) throw new Error("已达到 Run 的模型调用上限");
           return modelSlot(ownerPriority, signal, async () => {
             check();
             usage.modelCalls++;
-            const stream = await source.stream(model, context, options);
-            usage.totalTokens += (await stream.result()).usage.totalTokens;
-            return stream;
+            if (primary) eventInspection?.selection({
+              current: questions.length, history: selectedContext.history.length - Number(selectedContext.summaryIncluded),
+              quote: !!refMsgIdx && selectedContext.history.length > 0,
+              summary: selectedContext.summaryIncluded, memory: !!recalled?.preferences,
+            });
+            eventInspection?.model();
+            let tokens: number | undefined;
+            try {
+              const stream = await source.stream(model, context, options);
+              tokens = (await stream.result()).usage?.totalTokens;
+              usage.totalTokens += tokens ?? 0;
+              return stream;
+            } finally {
+              eventInspection?.usage(tokens);
+            }
           });
         };
       }
@@ -307,26 +350,29 @@ export function createChat(
           const data = await toolSlot(ownerPriority, transfer, async () => {
             checkAccess();
             usage.toolCalls++;
-            return attachment.read(transfer);
+            const download = () => attachment.read(transfer);
+            return eventInspection ? eventInspection.tool("attachment", transfer, download,
+              data => viewing ? !!data && typeof data !== "string" : typeof data === "string" && allowed(data)) : download();
           }).catch(() => undefined);
-          if (cancelled.aborted || !authorized()) return;
+          if (cancelled.aborted) return skip("cancelled");
+          if (!authorized()) return skip("expired");
           if (viewing) {
-            if (transfer.aborted) return reply(visionTimeout);
-            if (!data || typeof data === "string") return reply(imageFailure);
+            if (transfer.aborted) return reply(visionTimeout, "timeout");
+            if (!data || typeof data === "string") return reply(imageFailure, "invalid");
             request = { ...user, content: [{ type: "text", text: content }, data] };
           } else {
-            if (typeof data !== "string" || !allowed(data)) return reply(attachmentFailure);
+            if (typeof data !== "string" || !allowed(data)) return reply(attachmentFailure, "invalid");
             request = { ...user, content: JSON.stringify({ question: content, document: data }) };
           }
         }
         const messages = await runAgentLoop([request], {
-          messages: [{ role: "system", content: prompt, timestamp: 0 }, ...structuredClone(history)],
+          messages: [{ role: "system", content: prompt, timestamp: 0 }, ...structuredClone(selectedContext.history)],
           tools: runTools,
         }, {
           model: activeProvider.model, apiKey: activeProvider.apiKey, maxTokens: 1024, convertToLlm: m => m,
           ...(viewing ? { maxRetries: 0, cacheRetention: "none" as const } : {}),
         },
-        () => {}, signal, limitedStream(signal, reading ? 1 : maxTurns, checkAccess, activeProvider));
+        () => {}, signal, limitedStream(signal, reading ? 1 : maxTurns, checkAccess, activeProvider, true));
         const last = messages.at(-1);
         if (last?.role === "assistant" && last.stopReason === "stop") result = last;
       } catch {
@@ -334,16 +380,20 @@ export function createChat(
       } finally {
         timer.abort();
       }
-      if (cancelled.aborted || !authorized()) return;
-      if (viewing && signal.aborted) return reply(visionTimeout);
-      if (now() >= validUntil) return reply(clarify);
+      if (cancelled.aborted) return skip("cancelled");
+      if (!authorized()) return skip("expired");
+      if (viewing && signal.aborted) return reply(visionTimeout, "timeout");
+      if (now() >= validUntil) return reply(clarify, "clarify");
       const answer = result?.content.filter(c => c.type === "text").map(c => c.text).join("").trim();
       if (lookup) {
         const body = lookup.format(signal.aborted ? undefined : answer);
-        return reply(allowed(body) ? body : "未能生成安全、简短的搜索回复。");
+        const safe = allowed(body);
+        const verified = safe && lookup.hasSources() && !!answer && body.startsWith(answer + "\n");
+        return reply(safe ? body : "未能生成安全、简短的搜索回复。",
+          verified ? trigger : signal.aborted ? "timeout" : "unavailable", verified ? "replied" : "notice");
       }
-      if (!result || !answer || signal.aborted || !allowed(answer)) return reply(viewing ? visionFailure : failure);
-      const answerIndex = await reply(answer);
+      if (!result || !answer || signal.aborted || !allowed(answer)) return reply(viewing ? visionFailure : failure, signal.aborted ? "timeout" : "unavailable");
+      const answerIndex = await reply(answer, trigger, "replied");
       if (reading) return;
       const clean: Turn["answer"] = { ...result, content: [{ type: "text", text: answer }] };
       current.history.push({

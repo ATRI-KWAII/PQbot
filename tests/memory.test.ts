@@ -1,3 +1,4 @@
+import { createInspection } from "../src/inspection.ts";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { test, type TestContext } from "node:test";
@@ -25,7 +26,8 @@ function setup(t: TestContext, options?: Parameters<typeof memoryReplay>[0]) {
 }
 
 test("成员授权一次后自动提取偏好，重启后重新同意外发，Pi 用偏好回复原群", async t => {
-  const { faux, sent, inputs, send, restart } = setup(t);
+  const inspection = createInspection();
+  const { faux, sent, inputs, send, restart } = setup(t, { inspection });
   faux.setResponses([
     fauxAssistantMessage("收到"),
     context => fauxAssistantMessage(JSON.stringify(context.messages).includes("绿茶") ? "推荐绿茶" : "未知"),
@@ -42,6 +44,9 @@ test("成员授权一次后自动提取偏好，重启后重新同意外发，Pi
     target: { appId: "demo", scene: "group", groupId: "room" }, id: "next", text: "推荐绿茶",
   });
   assert.equal(inputs.length, 2);
+  const events = inspection.read().entries;
+  assert.equal(events[0]?.selected?.memory, true);
+  assert.doesNotMatch(JSON.stringify(events), /绿茶|member-a|小蓝/);
   assert.doesNotMatch(JSON.stringify(inputs[1]), /member-a|小蓝|room|我喜欢喝绿茶|收到/);
 });
 

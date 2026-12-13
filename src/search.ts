@@ -124,6 +124,7 @@ export function searchRun(search: Search, query: string, check: () => void) {
   };
   return {
     tool,
+    hasSources: () => urls.length > 0,
     format(answer?: string) {
       if (!started) return "本次未检索，无法核实公开资料。";
       if (!urls.length) return "搜索超时或没有可读取的公开来源，无法核实。";

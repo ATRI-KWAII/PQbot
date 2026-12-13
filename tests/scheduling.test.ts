@@ -1,3 +1,4 @@
+import { createInspection } from "../src/inspection.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { setImmediate as settle } from "node:timers/promises";
@@ -105,7 +106,8 @@ test("慢工具挂起时另一个群能回复，同群跨成员按请求顺序�
 
 test("模型空出后主人私聊优先，群内同标识仍按普通队列等待", async () => {
   const blocked = gate<ReturnType<typeof fauxAssistantMessage>>();
-  const { event, started, sent, faux } = setup({ modelLimit: 1 });
+  const inspection = createInspection();
+  const { event, started, sent, faux } = setup({ modelLimit: 1, inspection });
   for (const peer of [a, b, owner]) await event(peer, "/agree");
   sent.length = 0;
   faux.setResponses([() => blocked.promise, fauxAssistantMessage("owner answer"), fauxAssistantMessage("group answer")]);
@@ -115,9 +117,11 @@ test("模型空出后主人私聊优先，群内同标识仍按普通队列等�
   const priority = event(owner, "/ask owner", "priority");
   await settle();
   assert.deepEqual(started, ["first"]);
+  assert.deepEqual(inspection.read().concurrency.model, { limit: 1, peak: 1, active: 1, waiting: 2 });
   blocked.resolve(fauxAssistantMessage("first answer"));
   await Promise.all([first, social, priority]);
   assert.deepEqual(started, ["first", "owner", "group"]);
+  assert.deepEqual(inspection.read().concurrency.model, { limit: 1, peak: 1, active: 0, waiting: 0 });
   assert.deepEqual(Object.fromEntries(sent), {
     first: "first answer", priority: "owner answer", social: "group answer",
   });

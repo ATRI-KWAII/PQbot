@@ -1,3 +1,4 @@
+import type { InspectionStore, Reason } from "./inspection.ts";
 import { readFileSync } from "node:fs";
 import type { QQBotInboundMessage } from "@tencent-connect/qqbot-nodejs";
 
@@ -50,11 +51,12 @@ type Options = {
   send: (group: string, body: string, replyTo?: string, index?: string) => Promise<unknown>;
   log: (reason: string) => void;
   now?: () => number;
+  inspection?: InspectionStore;
   busy?: (group: string) => boolean;
 };
 
 export function createParticipation({
-  appId, path, full, participate, proactive, send, log, now = Date.now, busy,
+  appId, path, full, participate, proactive, send, log, now = Date.now, busy, inspection,
 }: Options) {
   const started = now();
   let updates = new Map<string, Update>();
@@ -63,30 +65,36 @@ export function createParticipation({
 
   function consider(group: string, message?: Incoming) {
     if (!full.has(group) || !participate.has(group)) return;
+    const trigger = message ? "open-question" : "new-update";
+    const entry = inspection?.start(appId, group, message ? "groupActivity" : "updateCheck");
+    const skip = (code: Reason) => {
+      reason(code);
+      entry?.finish("skipped", code);
+    };
     const time = now();
     if (message) {
-      if (message.author.isBot) return reason("bot");
+      if (message.author.isBot) return skip("bot");
       if (typeof message.author.id !== "string" || !message.author.id.trim() ||
           typeof message.messageId !== "string" || !message.messageId.trim() || typeof message.content !== "string" ||
           (message.msgIdx != null && typeof message.msgIdx !== "string") ||
           (message.msgType != null && message.msgType !== 0) || message.refMsgIdx != null ||
           [message.msgElements, message.mentions, message.attachments].some(a => a != null && (!Array.isArray(a) || a.length)) ||
-          !clean(message.content.trim(), 3, 150)) return reason("excluded");
+          !clean(message.content.trim(), 3, 150)) return skip("excluded");
       const age = typeof message.timestamp === "string" ? time - Date.parse(message.timestamp) : NaN;
-      if (!(age >= 0 && age < 30_000)) return reason("stale-message");
+      if (!(age >= 0 && age < 30_000)) return skip("stale-message");
     }
     const update = updates.get(group);
-    if (!update) return reason("no-update");
+    if (!update) return skip("no-update");
     const { publishedAt, topic, news, source } = update;
-    if (publishedAt > time || time - publishedAt >= lifetime) return reason("stale-update");
+    if (publishedAt > time || time - publishedAt >= lifetime) return skip("stale-update");
     if (message) {
       // 限定公开提问的句首和话题，避免把人名、斜杠命令或相邻对话当成请求。
       const text = message.content.trim();
       if (!/^(?:大家|请问大家|有人知道|有谁知道|请问群里).+[?？]$/u.test(text) ||
-          !normalize(text).includes(normalize(topic))) return reason("unrelated");
+          !normalize(text).includes(normalize(topic))) return skip("unrelated");
     } else {
-      if (!update.announce || !proactive.has(group)) return reason("proactive-off");
-      if (publishedAt <= started) return reason("before-start");
+      if (!update.announce || !proactive.has(group)) return skip("proactive-off");
+      if (publishedAt <= started) return skip("before-start");
     }
 
     const room = rooms.get(group) ?? { until: 0, seen: new Map<string, number>() };
@@ -94,15 +102,18 @@ export function createParticipation({
     for (const [key, expiry] of room.seen) if (expiry <= time) room.seen.delete(key);
     const keys = ["news:" + normalize(news), "topic:" + normalize(topic)];
     if (message) keys.push("id:" + message.messageId);
-    if (keys.some(key => room.seen.has(key))) return reason("duplicate");
-    if (room.until > time) return reason("cooldown");
-    if (busy?.(group)) return reason("busy");
+    if (keys.some(key => room.seen.has(key))) return skip("duplicate");
+    if (room.until > time) return skip("cooldown");
+    if (busy?.(group)) return skip("busy");
     // 在异步出口前占位，避免并发投递和发送结果不明时重复发言。
     room.until = time + cooldown;
     for (const key of keys) room.seen.set(key, time + lifetime);
-    reason(message ? "open-question" : "new-update");
+    reason(trigger);
     void send(group, topic + "：" + news + "（来源：" + source + "）", message?.messageId, message?.msgIdx)
-      .catch(() => reason("send-failed"));
+      .then(() => entry?.finish("replied", trigger), () => {
+        entry?.finish("sendFailed", trigger);
+        reason("send-failed");
+      });
   }
 
   let invalid = false;

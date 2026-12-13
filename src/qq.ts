@@ -1,3 +1,4 @@
+import type { InspectionStore, Reason } from "./inspection.ts";
 import { createSlots } from "./slots.ts";
 import { createOperations } from "./operations.ts";
 import { webSearch } from "./search.ts";
@@ -47,6 +48,7 @@ export async function runQQ(
   endpoints?: { baseUrl: string; tokenBaseUrl: string; visionBaseUrl?: string; download?: AttachmentPolicy["download"] },
   provider?: Parameters<typeof createChat>[0],
   observeConnection?: (read: () => boolean) => void,
+  inspection?: InspectionStore,
 ) {
   const appId = env.QQBOT_APP_ID?.trim();
   const appSecret = env.QQBOT_APP_SECRET?.trim();
@@ -87,7 +89,12 @@ export async function runQQ(
     };
     const failed = () => log("回复失败");
     const handle = createHelpHandler(({ target, replyTo, text, msgIdx }) => {
-      void send(target, replyTo, text, msgIdx).catch(failed);
+      const entry = inspection?.start(appId, target.scene === "group" ? target.groupId : undefined,
+        target.scene === "group" ? "mentioned" : "private");
+      void send(target, replyTo, text, msgIdx).then(
+        () => entry?.finish("notice", "control"),
+        () => { entry?.finish("sendFailed", "control"); failed(); },
+      );
     });
     const authorized = groupList(env.QQBOT_CHAT_GROUPS);
     const model = provider ?? (key ? deepSeek(key) : undefined);
@@ -105,15 +112,16 @@ export async function runQQ(
     const endpoint = env.QQBOT_SEARCH_URL?.trim();
     const search = endpoint ? { lookup: webSearch(endpoint), groups: groupList(env.QQBOT_SEARCH_GROUPS) } : undefined;
     const toolSlot = createSlots(2);
+    if (env.QQBOT_OWNER_FILE && env.QQBOT_OPS_FILE) inspection?.observe(undefined, toolSlot);
     const operations = env.QQBOT_OWNER_FILE && env.QQBOT_OPS_FILE &&
       createOperations(appId, env.QQBOT_OWNER_FILE, env.QQBOT_OPS_FILE, send, signal, 30_000, toolSlot);
     const chat = model ? createChat(model, send, authorized, env.QQBOT_OWNER_FILE, {
-      shutdown, memory, search, toolSlot, attachments, vision,
+      shutdown, memory, search, toolSlot, attachments, vision, inspection,
     }) : undefined;
     const pending = new Map<string, number>();
     const file = env.QQBOT_UPDATES_FILE?.trim();
     const participation = file && createParticipation({
-      appId, path: file, full: groups, log,
+      appId, path: file, full: groups, log, inspection,
       participate: groupList(env.QQBOT_PARTICIPATE_GROUPS),
       proactive: groupList(env.QQBOT_PROACTIVE_GROUPS),
       busy: group => pending.has(group),
@@ -144,10 +152,12 @@ export async function runQQ(
       const event = toEvent(appId, msg, groups);
       // 全量事件可能早于同一条 @ 到达。只让明确请求占用去重记录。
       if (!event) return;
-      if ("mentionsBot" in event && (!event.mentionsBot || event.mentionsOthers)) return;
+      const group = "groupId" in event ? event.groupId : undefined;
+      const skip = (reason: Reason) => inspection?.start(appId, group,
+        group ? reason === "notAddressed" ? "groupActivity" : event.quoted ? "referenced" : "mentioned" : "private").finish("skipped", reason);
+      if ("mentionsBot" in event && (!event.mentionsBot || event.mentionsOthers)) return skip("notAddressed");
       if (chat && (!("groupId" in event) || authorized.has(event.groupId!))) {
-        if (msg.msgType != null && msg.msgType !== 0 && msg.msgType !== 103) return;
-        const group = "groupId" in event ? event.groupId : undefined;
+        if (msg.msgType != null && msg.msgType !== 0 && msg.msgType !== 103) return skip("unsupported");
         if (group) pending.set(group, (pending.get(group) ?? 0) + 1);
         void chat(event).catch(failed).finally(() => {
           if (!group) return;
@@ -159,9 +169,10 @@ export async function runQQ(
         // 未启用模型或未获群授权时，明确的看图请求只回本地限制。
         const command = event.text.trim();
         if ((!msg.attachments?.length && command === "/help") || ("groupId" in event && visionCommand.test(command))) {
-          handle(event);
-        }
-      }
+          const result = handle(event);
+          if (result) skip(result === "duplicate" ? "duplicate" : "unsupported");
+        } else skip("disabled");
+      } else skip("disabled");
     });
     observeConnection?.(() => bot.connectionState === "connected");
     await bot.start(signal);

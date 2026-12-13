@@ -13,7 +13,7 @@ export type Turn = {
 
 // 以 UTF-8 字节保守估算文本用量。当前问题和直接引用各限 1500 个 UTF-16 单元，
 // 两者加人格可完整保留。空间不足时只保留直接引用的那条，不截断原文。
-export function groupHistory(turns: Turn[], persona: string, question: string, refMsgIdx?: string, summary?: string): Message[] {
+export function groupHistory(turns: Turn[], persona: string, question: string, refMsgIdx?: string, summary?: string) {
   let remaining = 10 * 1024 - Buffer.byteLength(persona) - Buffer.byteLength(question);
   const history: Message[] = [];
   for (const turn of turns.toReversed()) {
@@ -29,10 +29,11 @@ export function groupHistory(turns: Turn[], persona: string, question: string, r
     history.unshift(turn.question, turn.answer);
     remaining -= size;
   }
-  if (summary && Buffer.byteLength(summary) <= remaining) {
+  const summaryIncluded = !!summary && Buffer.byteLength(summary) <= remaining;
+  if (summary && summaryIncluded) {
     history.unshift({ role: "user", content: summary, timestamp: 0 });
   }
-  return history;
+  return { history, summaryIncluded };
 }
 
 // 去掉常见问法再取汉字双字组或完整英文单词，避免只因“怎么设置”相同就串话。

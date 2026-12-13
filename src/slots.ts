@@ -7,17 +7,19 @@ export function createSlots(limit: number) {
   if (!Number.isSafeInteger(limit) || limit < 1) throw new RangeError("并发上限必须为正整数");
   const waiting = new Set<Waiter>();
   let active = 0;
+  let peak = 0;
 
   function dispatch() {
     while (active < limit && waiting.size) {
       const next = [...waiting].find(item => item.owner()) ?? waiting.values().next().value!;
       waiting.delete(next);
       active++;
+      peak = Math.max(peak, active);
       next.start();
     }
   }
 
-  return async function withSlot<T>(owner: () => boolean, signal: AbortSignal, run: () => Promise<T>) {
+  async function withSlot<T>(owner: () => boolean, signal: AbortSignal, run: () => Promise<T>) {
     signal.throwIfAborted();
     await new Promise<void>((start, reject) => {
       const waiter: Waiter = {
@@ -50,5 +52,6 @@ export function createSlots(limit: number) {
       active--;
       dispatch();
     }
-  };
+  }
+  return Object.assign(withSlot, { stats: () => ({ limit, active, waiting: waiting.size, peak }) });
 }

@@ -4,6 +4,7 @@ import { createServer } from "node:http";
 import test from "node:test";
 import { WebSocketServer } from "ws";
 import { deepSeek } from "../src/chat.ts";
+import { createInspection } from "../src/inspection.ts";
 import { runQQ } from "../src/qq.ts";
 
 test("腾讯 SDK 到 DeepSeek 本地端点只传本人问答，群回包展示当前追问的引用", { timeout: 15000 }, async t => {
@@ -21,7 +22,9 @@ test("腾讯 SDK 到 DeepSeek 本地端点只传本人问答，群回包展示�
     } else if (req.url === "/chat/completions") {
       requests.push(body);
       res.setHeader("Content-Type", "text/event-stream");
-      const data = { id: "test", model: "deepseek-flash", choices: [
+      const data = { id: "test", model: "deepseek-flash",
+        usage: requests.length === 2 ? { prompt_tokens: 17, completion_tokens: 5, total_tokens: 22 } : undefined,
+        choices: [
         { index: 0, delta: { role: "assistant", content: "回复" + requests.length }, finish_reason: "stop" },
       ] };
       res.end("data: " + JSON.stringify(data) + "\n\ndata: [DONE]\n\n");
@@ -100,7 +103,18 @@ test("腾讯 SDK 到 DeepSeek 本地端点只传本人问答，群回包展示�
     QQBOT_ATTACHMENT_GROUPS: "garden", QQBOT_ATTACHMENT_HOSTS: "cdn.example",
     QQBOT_CHAT_GROUPS: "garden", QQBOT_FULL_GROUPS: "garden",
   };
-  assert.equal(await runQQ(env, s => logs.push(s), stop.signal, { baseUrl, tokenBaseUrl: baseUrl }, provider), true);
+  const inspection = createInspection();
+  assert.equal(await runQQ(env, s => logs.push(s), stop.signal,
+    { baseUrl, tokenBaseUrl: baseUrl }, provider, undefined, inspection), true);
+  const { entries, concurrency } = inspection.read();
+  assert.ok(entries.some(event => event.outcome === "skipped" && event.reason === "notAddressed" && event.tokens === 0));
+  const quote = entries.find(event => event.outcome === "replied" && event.tokens === 22);
+  assert.equal(quote?.trigger, "referenced");
+  assert.deepEqual(quote?.selected, { current: 1, history: 2, quote: true, summary: false, memory: false });
+  assert.ok(entries.some(event => event.outcome === "replied" && event.modelCalls === 1 && event.tokens === null));
+  assert.ok(entries.every(event => event.group === quote?.group));
+  assert.equal(concurrency.model?.peak, 1);
+  assert.doesNotMatch(JSON.stringify(entries), /marker|index|garden|dummy|不可信|注入|仿造|不可外发|线程池|回复1/);
   assert.deepEqual(sent.map(r => [r.id, r.ref]), [
     ["join", undefined], ["photo", undefined], ["old", "old-index=="], ["follow", "current-index"],
     ["again", "again-index"], ["last", "last-index"],
