@@ -67,6 +67,11 @@ test("腾讯 SDK 到 DeepSeek 本地端点只传本人问答，群回包展示�
       emit(at, { ...group, id: "robot", content: "/stop", author: { ...group.author, bot: true } });
       emit(at, { ...group, id: "forwarded", content: "/stop", message_type: 102 });
       emit(at, { ...group, id: "attachment", content: "/ask 不可外发", attachments: [{}] });
+      const photo = { ...group, id: "photo", content: "/read 看图",
+        attachments: [{ content_type: "image/png", url: "https://cdn.example/photo" }] };
+      emit(at, photo);
+      emit(at, photo);
+      emit(at, { ...photo, id: "forward", message_type: 102 });
       emit(full, {
         ...group, id: "old", content: "<@bot-marker> /ask 线程池怎么设", mentions: [self],
         message_scene: { ext: ["msg_idx=old-index==", "auth_token=secret-marker"] },
@@ -92,15 +97,17 @@ test("腾讯 SDK 到 DeepSeek 本地端点只传本人问答，群回包展示�
   const logs: string[] = [];
   const env = {
     QQBOT_APP_ID: "demo", QQBOT_APP_SECRET: "dummy-secret",
+    QQBOT_ATTACHMENT_GROUPS: "garden", QQBOT_ATTACHMENT_HOSTS: "cdn.example",
     QQBOT_CHAT_GROUPS: "garden", QQBOT_FULL_GROUPS: "garden",
   };
   assert.equal(await runQQ(env, s => logs.push(s), stop.signal, { baseUrl, tokenBaseUrl: baseUrl }, provider), true);
   assert.deepEqual(sent.map(r => [r.id, r.ref]), [
-    ["join", undefined], ["old", "old-index=="], ["follow", "current-index"],
+    ["join", undefined], ["photo", undefined], ["old", "old-index=="], ["follow", "current-index"],
     ["again", "again-index"], ["last", "last-index"],
   ]);
   assert.ok(sent.every(r => r.path === "/v2/groups/garden/messages"));
-  assert.deepEqual(sent.slice(1, 4).map(r => r.text), ["回复1", "回复2", "回复3"]);
+  assert.match(sent[1]!.text, /收到图片.*无法/);
+  assert.deepEqual(sent.slice(2, 5).map(r => r.text), ["回复1", "回复2", "回复3"]);
   assert.match(sent.at(-1)!.text, /补充/);
   assert.equal(requests.length, 3);
   for (const [i, question] of ["你觉得呢", "请继续"].entries()) {

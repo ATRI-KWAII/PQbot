@@ -11,7 +11,8 @@ function groupList(value?: string) {
 
 function toEvent(appId: string, msg: QQBotInboundMessage, groups: Set<string>) {
   if (typeof msg.content !== "string" || msg.author.isBot) return;
-  if (msg.attachments != null && (!Array.isArray(msg.attachments) || msg.attachments.length)) return;
+  if (msg.attachments != null && !Array.isArray(msg.attachments)) return;
+  if (msg.attachments?.length && (msg.kind !== "group" || msg.refMsgIdx != null || msg.msgType === 103)) return;
   const common = {
     appId, messageId: msg.messageId, text: msg.content,
     quoted: msg.msgType === 103 || msg.refMsgIdx != null,
@@ -28,7 +29,7 @@ function toEvent(appId: string, msg: QQBotInboundMessage, groups: Set<string>) {
   const text = msg.content.trimStart();
   return {
     ...common, scene: "group", groupId: msg.groupOpenid, memberId: msg.author.id,
-    msgIdx: msg.msgIdx, refMsgIdx: msg.refMsgIdx,
+    attachments: msg.attachments ?? [], msgIdx: msg.msgIdx, refMsgIdx: msg.refMsgIdx,
     text: prefix && text.startsWith(prefix) ? text.slice(prefix.length) : text,
     mentionsBot: at || !!self,
     mentionsOthers: mentions.some(m => m?.is_you !== true || m.scope === "all"),
@@ -84,7 +85,13 @@ export async function runQQ(
     const model = provider ?? (key ? deepSeek(key) : undefined);
     const endpoint = env.QQBOT_SEARCH_URL?.trim();
     const search = endpoint ? { lookup: webSearch(endpoint), groups: groupList(env.QQBOT_SEARCH_GROUPS) } : undefined;
-    const chat = model ? createChat(model, send, authorized, env.QQBOT_OWNER_FILE, { memory, search }) : undefined;
+    const chat = model ? createChat(model, send, authorized, env.QQBOT_OWNER_FILE, {
+      memory, search,
+      attachments: {
+        groups: groupList(env.QQBOT_ATTACHMENT_GROUPS),
+        hosts: groupList(env.QQBOT_ATTACHMENT_HOSTS?.toLowerCase()),
+      },
+    }) : undefined;
     const pending = new Map<string, number>();
     const file = env.QQBOT_UPDATES_FILE?.trim();
     const participation = file && createParticipation({
@@ -126,7 +133,7 @@ export async function runQQ(
           if (count) pending.set(group, count);
           else pending.delete(group);
         });
-      } else if (!event.quoted && event.text.trim() === "/help") handle(event);
+      } else if (!msg.attachments?.length && !event.quoted && event.text.trim() === "/help") handle(event);
     });
     await bot.start(signal);
     return true;

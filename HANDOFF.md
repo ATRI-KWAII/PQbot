@@ -101,3 +101,11 @@
 - Node.js 24.10.0 干净安装 `npm ci --ignore-scripts` 后运行 `npm run check`，类型检查和 68 项测试通过。
 - `node --experimental-strip-types --test tests/search.test.ts` 复验 6 项。合成 QQ 事件经过真实 Pi 循环，替换模型、DNS 和 HTTPS 传输。覆盖双来源及最终地址、关键词隔离、跳过检索、伪造引用、空结果、超时、撤回、受限地址、跳转和网页诱导。未使用真实运维目标。
 - 真实 QQ 未连接，真实 DeepSeek 未调用，服务器未部署或验证，浏览器未验证。实际搜索端点、DNS、TLS 和公网网页未联调。待在获准环境按配置示例核对端点返回格式、引用质量及 QQ 链接展示。
+
+## 复验 #12
+
+[#12 阅读群附件](https://github.com/ATRI-KWAII/PQbot/issues/12) 已接入 QQ 和 Pi。[配置及真机核对步骤](README.zh-CN.md#阅读群附件)列出独立群授权、下载主机和单次 `/read`。默认关闭，图片仅告知限制。每次独立使用有界内存，不创建临时文件。
+
+- Node.js 24.10.0 下运行 `npm ci --ignore-scripts` 和 `npm run check`。专项命令为 `node --experimental-strip-types --test tests/attachments.test.ts tests/qq-attention.test.ts`。
+- 合成群事件、受控响应流和 Pi 回放覆盖同名文件跨群隔离、带操作指令的 Markdown、无工具执行、拒绝跳转与伪装、超限、异常、超时、取消及撤回。腾讯 SDK 本机网关验证图片重投仅回一次限制提示。
+- 真实 QQ 及附件 CDN 未连接。真实 DeepSeek 未调用。服务器未部署或验证。浏览器未验证。待确认真实同条消息格式、授权主机、响应类型及模型解释质量。
