@@ -39,13 +39,13 @@
 
 先核对 `git status -sb`、`git remote -v` 及 [GitHub Issues](https://github.com/ATRI-KWAII/PQbot/issues)。遵循 [AGENTS.md](AGENTS.md)。不把公开规格中的目标写成现有功能。
 
-1. [#2](https://github.com/ATRI-KWAII/PQbot/issues/2) 已合入并关闭。未配置模型和群聊参与时腾讯 SDK 入口只响应明确的 `/help`，尚待真实账号联调。身份查询和 `/probe` 目前仅用于离线回放。
+1. [#2](https://github.com/ATRI-KWAII/PQbot/issues/2) 已合入并关闭。未配置模型、运维和群聊参与时腾讯 SDK 入口只响应明确的 `/help`，尚待真实账号联调。身份查询和 `/probe` 目前仅用于离线回放。
 2. [#15 登录管理面板](https://github.com/ATRI-KWAII/PQbot/issues/15)可以同时开始，通过浏览器验证独立登录和匿名拒绝。
 3. [#7 群内追问](https://github.com/ATRI-KWAII/PQbot/issues/7)已覆盖本人引用和本地澄清。[#8 群聊参与](https://github.com/ATRI-KWAII/PQbot/issues/8)已覆盖可选接话与主动开题。[#9 压缩与遗忘](https://github.com/ATRI-KWAII/PQbot/issues/9)已有受控回放，见下文。
 
 ## 尚未实施
 
-没有连接真实 QQ、DeepSeek 或运维目标。身份绑定、模型聊天、并发调度和成员记忆仅受控验证。未实现运维工具或面板，没有部署、DNS 或证书变更。上线所需的账号能力、视觉模型、授权及第三方处理条件仍需核实。实际域名和部署资料由部署者私下维护。
+没有连接真实 QQ、DeepSeek 或运维目标。身份绑定、模型聊天、并发调度和成员记忆仅受控验证。运维仅完成可丢弃环境验收，未实现面板，没有部署、DNS 或证书变更。上线所需的账号能力、视觉模型、授权及第三方处理条件仍需核实。实际域名和部署资料由部署者私下维护。
 
 ## 复验 #5
 
@@ -55,7 +55,7 @@
 
 [#6 并发与中断](https://github.com/ATRI-KWAII/PQbot/issues/6) 在 QQ 聊天入口启用会话排队、短消息合并、Owner 私聊优先、模型与工具独立限流，以及 `/cancel`、`/stop` 和 Owner 私聊 `/stats`。用 `npm ci --ignore-scripts`、`npm run check` 复验。单独运行 `node --experimental-strip-types --test tests/scheduling.test.ts`，以可控时钟、合成 QQ 事件、真实 Pi 循环和挂起的替身模型及工具验证顺序、优先级、限流统计、释放名额和迟到结果抑制。
 
-真实 QQ 未连接。真实 DeepSeek 未调用。服务器未部署或验证。浏览器未验证。实际工具尚未接入 QQ，接入时需验证其中止行为和自身授权检查。
+真实 QQ 未连接。真实 DeepSeek 未调用。服务器未部署或验证。浏览器未验证。后续运维指令的中止和授权检查见 #14。
 
 ## 复验 #7
 
@@ -109,3 +109,11 @@
 - Node.js 24.10.0 下运行 `npm ci --ignore-scripts` 和 `npm run check`。专项命令为 `node --experimental-strip-types --test tests/attachments.test.ts tests/qq-attention.test.ts`。
 - 合成群事件、受控响应流和 Pi 回放覆盖同名文件跨群隔离、带操作指令的 Markdown、无工具执行、拒绝跳转与伪装、超限、异常、超时、取消及撤回。腾讯 SDK 本机网关验证图片重投仅回一次限制提示。
 - 真实 QQ 及附件 CDN 未连接。真实 DeepSeek 未调用。服务器未部署或验证。浏览器未验证。待确认真实同条消息格式、授权主机、响应类型及模型解释质量。
+
+## 复验 #14
+
+[#14 主人私聊运维](https://github.com/ATRI-KWAII/PQbot/issues/14) 仅接受已绑定私聊的原始 `/ops` 指令。[配置与限制](README.zh-CN.md#主人私聊运维)列出文件、命令、服务和脱敏日志的授权方法。
+
+- Node.js 24.10.0 运行 `npm ci --ignore-scripts`、`npm run check`，合并 #11 和 #12 后类型检查及 80 项测试通过。单独运行 `node --experimental-strip-types --test tests/operations.test.ts` 复验 5 项。
+- 真实腾讯 SDK 连接本机模拟网关。临时 HTTP 服务重启一次后返回新文件内容，重复命令只写一次标记。核对私聊路径和消息 ID、固定回执、日志脱敏、拒绝伪造来源、取消和超时后命令进程退出、失效绑定和目标变更拦截。
+- 真实 QQ 未连接，待核对原始私聊字段与转发标识。真实 DeepSeek 未调用。服务器仅本机可丢弃服务，未验证生产主机、Linux 权限和进程组。浏览器未验证。

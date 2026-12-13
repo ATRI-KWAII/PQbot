@@ -1,3 +1,5 @@
+import { createSlots } from "./slots.ts";
+import { createOperations } from "./operations.ts";
 import { webSearch } from "./search.ts";
 import { createParticipation } from "./participation.ts";
 import { createChat, deepSeek } from "./chat.ts";
@@ -85,8 +87,11 @@ export async function runQQ(
     const model = provider ?? (key ? deepSeek(key) : undefined);
     const endpoint = env.QQBOT_SEARCH_URL?.trim();
     const search = endpoint ? { lookup: webSearch(endpoint), groups: groupList(env.QQBOT_SEARCH_GROUPS) } : undefined;
+    const toolSlot = createSlots(2);
+    const operations = env.QQBOT_OWNER_FILE && env.QQBOT_OPS_FILE &&
+      createOperations(appId, env.QQBOT_OWNER_FILE, env.QQBOT_OPS_FILE, send, signal, 30_000, toolSlot);
     const chat = model ? createChat(model, send, authorized, env.QQBOT_OWNER_FILE, {
-      memory, search,
+      memory, search, toolSlot,
       attachments: {
         groups: groupList(env.QQBOT_ATTACHMENT_GROUPS),
         hosts: groupList(env.QQBOT_ATTACHMENT_HOSTS?.toLowerCase()),
@@ -113,6 +118,10 @@ export async function runQQ(
     bot.on("resumed", () => log("QQ 已恢复"));
     bot.on("error", () => log("QQ 连接异常，请检查网络及认证配置"));
     bot.on("message", (_, msg) => {
+      if (typeof msg.content === "string" && /^\/ops(\s|$)/.test(msg.content.trim())) {
+        if (operations) void operations(msg).catch(failed);
+        return;
+      }
       if (participation && msg.kind === "group" && msg.groupOpenid &&
           msg.rawEventType === "GROUP_MESSAGE_CREATE" && Array.isArray(msg.mentions ?? []) &&
           !msg.mentions?.some(m => m?.is_you === true)) {

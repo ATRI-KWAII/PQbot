@@ -49,6 +49,7 @@ type ChatOptions = {
   memory?: MemberMemory;
   modelLimit?: number;
   toolLimit?: number;
+  toolSlot?: ReturnType<typeof createSlots>;
   maxTurns?: number;
   mergeMs?: number;
   timeoutMs?: number;
@@ -78,7 +79,7 @@ export function createChat(
   groups: Set<string>,
   bindingPath?: string,
   {
-    modelLimit = 2, toolLimit = 2, maxTurns = 4, mergeMs = 300, timeoutMs = 60_000,
+    modelLimit = 2, toolLimit = 2, toolSlot = createSlots(toolLimit), maxTurns = 4, mergeMs = 300, timeoutMs = 60_000,
     now = Date.now, wait = (ms, signal) => delay(ms, undefined, { signal }), tools = [], memory, search, attachments,
   }: ChatOptions = {},
 ) {
@@ -87,7 +88,6 @@ export function createChat(
   const access = createAccess(bindingPath);
   const seen = new Set<string>();
   const modelSlot = createSlots(modelLimit);
-  const toolSlot = createSlots(toolLimit);
   const usage = { modelCalls: 0, toolCalls: 0, totalTokens: 0 };
 
   function removeSession(key: string, session: Session) {
