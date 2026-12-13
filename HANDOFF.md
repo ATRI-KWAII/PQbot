@@ -45,8 +45,14 @@
 
 ## 尚未实施
 
-没有连接真实 QQ、DeepSeek 或运维目标。身份绑定和模型聊天仅受控验证。未实现运维工具、记忆、并发调度或面板，没有部署、DNS 或证书变更。上线所需的账号能力、视觉模型、授权及第三方处理条件仍需核实。实际域名和部署资料由部署者私下维护。
+没有连接真实 QQ、DeepSeek 或运维目标。身份绑定、模型聊天和并发调度仅受控验证。未实现运维工具、记忆或面板，没有部署、DNS 或证书变更。上线所需的账号能力、视觉模型、授权及第三方处理条件仍需核实。实际域名和部署资料由部署者私下维护。
 
 ## 复验 #5
 
 [#5 Pi 与 DeepSeek 对话](https://github.com/ATRI-KWAII/PQbot/issues/5) 已接入 QQ。干净工作树运行 `npm ci --ignore-scripts` 和 `npm run check`。单独运行 `node --experimental-strip-types --test tests/chat.test.ts` 检查六个交错身份的问答、拒绝、撤回、失败恢复和 DeepSeek 适配器的本地 HTTP 请求。默认未开启模型，配置及[真机冒烟](README.zh-CN.md#deepseek-真机冒烟)另列。真实 QQ 未连接，真实 DeepSeek 未调用，服务器未部署或验证，浏览器未验证。待核对真实群提及格式和模型账号可用性。
+
+## 复验 #6
+
+[#6 并发与中断](https://github.com/ATRI-KWAII/PQbot/issues/6) 在 QQ 聊天入口启用会话排队、短消息合并、Owner 私聊优先、模型与工具独立限流，以及 `/cancel`、`/stop` 和 Owner 私聊 `/stats`。用 `npm ci --ignore-scripts`、`npm run check` 复验。单独运行 `node --experimental-strip-types --test tests/scheduling.test.ts`，以可控时钟、合成 QQ 事件、真实 Pi 循环和挂起的替身模型及工具验证顺序、优先级、限流统计、释放名额和迟到结果抑制。
+
+真实 QQ 未连接。真实 DeepSeek 未调用。服务器未部署或验证。浏览器未验证。实际工具尚未接入 QQ，接入时需验证其中止行为和自身授权检查。
