@@ -1,10 +1,16 @@
 import { createInspection } from "../src/inspection.ts";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { test, type TestContext } from "node:test";
 import { setImmediate as settle } from "node:timers/promises";
 import { fauxAssistantMessage } from "@earendil-works/pi-ai";
 import { member, memoryReplay } from "../examples/memory.ts";
+import { parseMessage } from "../src/help.ts";
+import { openMemberMemory } from "../src/memory.ts";
 
 test("离线记忆回放显示重启后的回包、同名隔离和删除后的重投结果", () => {
   const run = spawnSync(process.execPath, ["--experimental-strip-types", "examples/memory.ts"],
@@ -17,6 +23,37 @@ test("离线记忆回放显示重启后的回包、同名隔离和删除后的�
   assert.match(demo.afterCorrection.text, /红茶/);
   assert.equal(demo.replayedReplies, 0);
   assert.match(demo.afterDeletion.text, /暂无/);
+});
+
+test("旧库在本人群事件后才关联面板范围，停用后隐藏且不能更正", t => {
+  const dir = mkdtempSync(join(tmpdir(), "pqbot-old-memory-"));
+  const path = join(dir, "member.sqlite");
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const groups = new Set(["room", "other"]);
+  const target = { ...member, messageId: "on", text: "/memory on" };
+  const seed = openMemberMemory(path, groups);
+  seed.forMessage(parseMessage(target)!, false)!.command("/memory on");
+  seed.forMessage(parseMessage({ ...target, messageId: "set" })!, false)!.command("/memory set 饮品 绿茶");
+  seed.close();
+  const db = new DatabaseSync(path);
+  db.exec("DROP INDEX member_preferences_group; ALTER TABLE member_preferences DROP COLUMN group_scope");
+  db.close();
+
+  const migrated = openMemberMemory(path, groups);
+  try {
+    assert.deepEqual(migrated.panelRows("demo", "room", 0)?.entries, []);
+    migrated.forMessage(parseMessage({ ...target, groupId: "other" })!, false);
+    assert.deepEqual(migrated.panelRows("demo", "other", 0)?.entries, []);
+    const actor = migrated.forMessage(parseMessage({ ...target, messageId: "off" })!, false)!;
+    const row = migrated.panelRows("demo", "room", 0)?.entries[0];
+    assert.equal(row?.value, "绿茶");
+    actor.command("/memory off");
+    assert.deepEqual(migrated.panelRows("demo", "room", 0)?.entries, []);
+    assert.equal(migrated.panelEdit("demo", "room", row!.entry, "correct", "红茶"), false);
+    assert.match(actor.command("/memory show").text, /绿茶/);
+  } finally {
+    migrated.close();
+  }
 });
 
 function setup(t: TestContext, options?: Parameters<typeof memoryReplay>[0]) {

@@ -45,9 +45,9 @@ type Incoming = Pick<QQBotInboundMessage, "author" | "messageId" | "timestamp" |
 type Options = {
   appId: string;
   path: string;
-  full: Set<string>;
-  participate: Set<string>;
-  proactive: Set<string>;
+  full: Pick<ReadonlySet<string>, "has">;
+  participate: Pick<ReadonlySet<string>, "has">;
+  proactive: Pick<ReadonlySet<string>, "has">;
   send: (group: string, body: string, replyTo?: string, index?: string) => Promise<unknown>;
   log: (reason: string) => void;
   now?: () => number;

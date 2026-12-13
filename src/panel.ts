@@ -4,6 +4,7 @@ import { createServer } from "node:http";
 import { once } from "node:events";
 import { page, inspectionPage, inspectionQuery } from "./panel-page.ts";
 import { createInspection, type InspectionStore } from "./inspection.ts";
+import { openPanelManagement, type PanelManagement } from "./panel-management.ts";
 
 export type Status = "online" | "offline" | "unconfigured";
 const lifetime = 30 * 60_000;
@@ -11,8 +12,8 @@ const randomKey = () => randomBytes(32).toString("hex");
 const keyFile = "credentials/panel.key";
 
 export async function listenPanel(key: string, status: () => Status, port = 8787, {
-  inspection = createInspection(), now = Date.now,
-}: { inspection?: InspectionStore; now?: () => number } = {}) {
+  inspection = createInspection(), now = Date.now, management,
+}: { inspection?: InspectionStore; now?: () => number; management?: PanelManagement } = {}) {
   if (!/^[a-f0-9]{64}$/.test(key)) throw new Error("Invalid panel key");
   const sessions = new Map<string, number>();
   let origin: string;
@@ -21,8 +22,8 @@ export async function listenPanel(key: string, status: () => Status, port = 8787
       res.writeHead(code, { "Content-Type": type + "; charset=utf-8" });
       res.end(body);
     };
-    const redirect = () => {
-      res.setHeader("Location", "/");
+    const redirect = (location = "/") => {
+      res.setHeader("Location", location);
       reply(303);
     };
     res.setHeader("Cache-Control", "no-store");
@@ -35,18 +36,29 @@ export async function listenPanel(key: string, status: () => Status, port = 8787
     const time = now();
     for (const [token, expiry] of sessions) if (expiry <= time) sessions.delete(token);
     const active = id && sessions.has(id);
+    if (!req.url?.startsWith("/")) return reply(400);
+    const url = new URL(origin + req.url);
+    const memoryGroup = url.searchParams.get("group");
+    const offset = Number(url.searchParams.get("offset") ?? 0);
+    const view = (group = memoryGroup) => management?.view(group,
+      Number.isSafeInteger(offset) && offset >= 0 ? offset : 0);
+    const render = (code: number, error?: string, group?: string | null) => {
+      try {
+        reply(code, page(status(), false, view(group), error, url.searchParams.get("saved") === "1"));
+      } catch {
+        reply(503, page(status(), false, undefined, "暂时无法读取管理数据，请刷新后重试。"));
+      }
+    };
     if (req.method === "GET") {
-      if (req.url === "/") return reply(200, page(active ? status() : undefined));
+      if (url.pathname === "/") return active ? render(200) : reply(200, page());
       if (req.url === "/api/status") {
         if (!active) return reply(401);
         return reply(200, JSON.stringify({ status: status() }), "application/json");
       }
-      const url = req.url ?? "";
-      const queryAt = url.indexOf("?");
-      const path = queryAt < 0 ? url : url.slice(0, queryAt);
+      const path = url.pathname;
       if (path === "/inspection" || path === "/api/inspection") {
         if (!active) return reply(401, path === "/inspection" ? page() : "");
-        const data = inspectionQuery(inspection, new URLSearchParams(queryAt < 0 ? "" : url.slice(queryAt + 1)));
+        const data = inspectionQuery(inspection, url.searchParams);
         if (!data) return reply(400, "筛选条件无效。", "text/plain");
         return path === "/inspection" ? reply(200, inspectionPage(data))
           : reply(200, JSON.stringify({ concurrency: data.concurrency, entries: data.entries }), "application/json");
@@ -61,18 +73,31 @@ export async function listenPanel(key: string, status: () => Status, port = 8787
       cookie("", 0);
       return redirect();
     }
-    if (req.url !== "/login") return reply(403);
+    const edit = /^\/manage\/(persona|group|memory)$/.exec(req.url ?? "")?.[1];
+    if (req.url !== "/login" && (!edit || !management || !active)) return reply(403);
     if (req.headers["content-type"]?.split(";")[0]?.trim() !== "application/x-www-form-urlencoded") return reply(415);
     let body = "";
     try {
       for await (const chunk of req) {
-        if (body.length + chunk.length > 256) return reply(413);
+        if (body.length + chunk.length > (edit ? 16_384 : 256)) return reply(413);
         body += chunk.toString("latin1");
       }
     } catch {
       return reply(400);
     }
-    const supplied = new URLSearchParams(body).get("key") ?? "";
+    const form = new URLSearchParams(body);
+    if (edit && management) {
+      if (!id || (sessions.get(id) ?? 0) <= now()) return reply(403);
+      const group = edit === "memory" ? form.get("group") : null;
+      try {
+        const error = management.update(edit, form);
+        if (error) return render(400, error, group);
+        return redirect("/?" + new URLSearchParams(group ? { group, saved: "1" } : { saved: "1" }));
+      } catch {
+        return render(503, "无法保存，请检查本地存储权限或稍后重试。", group);
+      }
+    }
+    const supplied = form.get("key") ?? "";
     if (!/^[a-f0-9]{64}$/.test(supplied) || !timingSafeEqual(Buffer.from(key), Buffer.from(supplied))) {
       return reply(401, page(undefined, true));
     }
@@ -103,12 +128,13 @@ if (import.meta.main) {
       let connected = () => false;
       const enabled = mode === "--with-qq" && process.env.QQBOT_APP_ID?.trim() && process.env.QQBOT_APP_SECRET?.trim();
       const inspection = createInspection();
+      const management = openPanelManagement(process.env);
       const { origin } = await listenPanel(readFileSync(keyFile, "utf8"),
-        () => !enabled ? "unconfigured" : connected() ? "online" : "offline", 8787, { inspection });
+        () => !enabled ? "unconfigured" : connected() ? "online" : "offline", 8787, { inspection, management });
       console.log("管理面板 " + origin);
       if (enabled) {
         const { runQQ } = await import("./qq.ts");
-        await runQQ(process.env, console.error, undefined, undefined, undefined, read => { connected = read; }, inspection);
+        await runQQ(process.env, console.error, undefined, undefined, undefined, read => { connected = read; }, inspection, management);
       }
     }
   } catch {

@@ -9,12 +9,9 @@ import type { AttachmentPolicy } from "./attachments.ts";
 import { QQBot, type QQBotInboundMessage } from "@tencent-connect/qqbot-nodejs";
 import { createHelpHandler, visionCommand } from "./help.ts";
 import type { MemberMemory } from "./memory.ts";
+import { groupList, openPanelManagement, type GroupOption, type PanelManagement } from "./panel-management.ts";
 
-function groupList(value?: string) {
-  return new Set(value?.split(",").map(s => s.trim()).filter(Boolean));
-}
-
-function toEvent(appId: string, msg: QQBotInboundMessage, groups: Set<string>) {
+function toEvent(appId: string, msg: QQBotInboundMessage, groups: Pick<ReadonlySet<string>, "has">) {
   if (typeof msg.content !== "string" || msg.author.isBot) return;
   if (msg.attachments != null && !Array.isArray(msg.attachments)) return;
   if (msg.attachments?.length && (msg.kind !== "group" || msg.refMsgIdx != null || msg.msgType === 103)) return;
@@ -49,6 +46,7 @@ export async function runQQ(
   provider?: Parameters<typeof createChat>[0],
   observeConnection?: (read: () => boolean) => void,
   inspection?: InspectionStore,
+  management?: PanelManagement,
 ) {
   const appId = env.QQBOT_APP_ID?.trim();
   const appSecret = env.QQBOT_APP_SECRET?.trim();
@@ -57,7 +55,10 @@ export async function runQQ(
     if (!appSecret) log("缺少 QQBOT_APP_SECRET");
     return false;
   }
-  const groups = groupList(env.QQBOT_FULL_GROUPS);
+  const effective = (feature: GroupOption, configured: Set<string>) => ({
+    has: (group: string) => configured.has(group) && (!management || management.allows(feature, group)),
+  });
+  const groups = effective("full", groupList(env.QQBOT_FULL_GROUPS));
   const key = env.DEEPSEEK_API_KEY?.trim();
   const path = env.QQBOT_MEMORY_DB?.trim();
   let memory: MemberMemory | undefined;
@@ -71,6 +72,7 @@ export async function runQQ(
     }
   }
   let poll: NodeJS.Timeout | undefined;
+  let unsubscribe: (() => void) | undefined;
   const finished = new AbortController();
   const shutdown = signal ? AbortSignal.any([signal, finished.signal]) : finished.signal;
   try {
@@ -97,6 +99,7 @@ export async function runQQ(
       );
     });
     const authorized = groupList(env.QQBOT_CHAT_GROUPS);
+    const enabledChat = effective("chat", authorized);
     const model = provider ?? (key ? deepSeek(key) : undefined);
     const attachments = {
       groups: groupList(env.QQBOT_ATTACHMENT_GROUPS),
@@ -115,15 +118,19 @@ export async function runQQ(
     if (env.QQBOT_OWNER_FILE && env.QQBOT_OPS_FILE) inspection?.observe(undefined, toolSlot);
     const operations = env.QQBOT_OWNER_FILE && env.QQBOT_OPS_FILE &&
       createOperations(appId, env.QQBOT_OWNER_FILE, env.QQBOT_OPS_FILE, send, signal, 30_000, toolSlot);
-    const chat = model ? createChat(model, send, authorized, env.QQBOT_OWNER_FILE, {
+    const chat = model ? createChat(model, send, enabledChat, env.QQBOT_OWNER_FILE, {
       shutdown, memory, search, toolSlot, attachments, vision, inspection,
+      persona: management?.persona,
+      exposesMemory: management?.exposesMemory,
+      onGroupChatChange: listener => { unsubscribe = management?.onChatChange(listener); },
     }) : undefined;
+    management?.attachMemory(memory);
     const pending = new Map<string, number>();
     const file = env.QQBOT_UPDATES_FILE?.trim();
     const participation = file && createParticipation({
       appId, path: file, full: groups, log, inspection,
-      participate: groupList(env.QQBOT_PARTICIPATE_GROUPS),
-      proactive: groupList(env.QQBOT_PROACTIVE_GROUPS),
+      participate: effective("participate", groupList(env.QQBOT_PARTICIPATE_GROUPS)),
+      proactive: effective("proactive", groupList(env.QQBOT_PROACTIVE_GROUPS)),
       busy: group => pending.has(group),
       send: (groupId, body, replyTo, index) => replyTo
         ? send({ scene: "group", appId, groupId }, replyTo, body, index)
@@ -156,7 +163,7 @@ export async function runQQ(
       const skip = (reason: Reason) => inspection?.start(appId, group,
         group ? reason === "notAddressed" ? "groupActivity" : event.quoted ? "referenced" : "mentioned" : "private").finish("skipped", reason);
       if ("mentionsBot" in event && (!event.mentionsBot || event.mentionsOthers)) return skip("notAddressed");
-      if (chat && (!("groupId" in event) || authorized.has(event.groupId!))) {
+      if (chat && (!group || enabledChat.has(group))) {
         if (msg.msgType != null && msg.msgType !== 0 && msg.msgType !== 103) return skip("unsupported");
         if (group) pending.set(group, (pending.get(group) ?? 0) + 1);
         void chat(event).catch(failed).finally(() => {
@@ -184,8 +191,18 @@ export async function runQQ(
     finished.abort();
     clearInterval(poll);
     observeConnection?.(() => false);
+    unsubscribe?.();
+    management?.attachMemory(undefined);
     memory?.close();
   }
 }
 
-if (import.meta.main && !await runQQ(process.env, console.error)) process.exitCode = 1;
+if (import.meta.main) {
+  try {
+    const management = openPanelManagement(process.env);
+    if (!await runQQ(process.env, console.error, undefined, undefined, undefined, undefined, undefined, management)) process.exitCode = 1;
+  } catch {
+    console.error("无法启动，请检查本地管理配置。");
+    process.exitCode = 1;
+  }
+}

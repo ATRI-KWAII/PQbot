@@ -63,21 +63,74 @@ function initialize(db: DatabaseSync, groups: ReadonlySet<string>) {
     );
     CREATE TABLE IF NOT EXISTS memory_applied (source TEXT PRIMARY KEY) WITHOUT ROWID;
   `);
+  if (!db.prepare("PRAGMA table_info(member_preferences)").all().some(column => column.name === "group_scope")) {
+    db.exec("ALTER TABLE member_preferences ADD COLUMN group_scope TEXT");
+  }
+  db.exec("CREATE INDEX IF NOT EXISTS member_preferences_group ON member_preferences(group_scope, member, kind)");
+  const onChange = new Set<(member: string) => void>();
   const enabled = db.prepare("SELECT 1 FROM memory_enabled WHERE member = ?");
   const enable = db.prepare("INSERT OR IGNORE INTO memory_enabled VALUES (?)");
   const disable = db.prepare("DELETE FROM memory_enabled WHERE member = ?");
   const list = db.prepare("SELECT kind, value FROM member_preferences WHERE member = ? ORDER BY kind");
-  const save = db.prepare("INSERT OR REPLACE INTO member_preferences VALUES (?, ?, ?, ?, ?)");
+  const save = db.prepare("INSERT OR REPLACE INTO member_preferences VALUES (?, ?, ?, ?, ?, ?)");
   const remove = db.prepare("DELETE FROM member_preferences WHERE member = ? AND kind = ?");
   const clear = db.prepare("DELETE FROM member_preferences WHERE member = ?");
   const applied = db.prepare("SELECT 1 FROM memory_applied WHERE source = ?");
   const record = db.prepare("INSERT INTO memory_applied VALUES (?)");
+  const associate = db.prepare("UPDATE member_preferences SET group_scope = ? WHERE member = ? AND group_scope IS NULL");
+  const scoped = db.prepare(`SELECT member, kind, value, source, updated_at FROM member_preferences
+    WHERE group_scope = ? AND member IN (SELECT member FROM memory_enabled) ORDER BY member, kind LIMIT ? OFFSET ?`);
+  const byMember = db.prepare(`SELECT member, kind, value, source, updated_at FROM member_preferences
+    WHERE group_scope = ? AND member = ? AND kind = ?`);
+  const correct = db.prepare("UPDATE member_preferences SET value = ?, updated_at = ? WHERE member = ? AND kind = ?");
+
+  const revision = (row: Record<string, unknown>) => digest([row.member, row.kind, row.value, row.source, row.updated_at]);
+  const pageSize = 40;
+  function panelRows(app: string, group: string, offset: number) {
+    if (!groups.has(group)) return;
+    const rows = scoped.all(digest([app, "group", group]), pageSize + 1, offset);
+    return {
+      more: rows.length > pageSize,
+      entries: rows.slice(0, pageSize).flatMap(row => {
+        const { member, kind, value } = row;
+        if (typeof member !== "string" || typeof kind !== "string" ||
+            typeof value !== "string" || !known(kind, value)) return [];
+        return [{ entry: member + ":" + kind + ":" + revision(row), member, kind, value, choices: choices.get(kind)! }];
+      }),
+    };
+  }
+
+  function panelEdit(app: string, group: string, entry: string, action: string | null, text: string) {
+    if (!groups.has(group)) return false;
+    const [member, kind, expected] = entry.split(":");
+    if (!member || !kind || !expected || !/^[a-f0-9]{64}$/.test(member) || !choices.has(kind)) return false;
+    const item = known(kind, text);
+    if (action !== "delete" && (action !== "correct" || !item)) return false;
+    db.exec("BEGIN IMMEDIATE");
+    try {
+      const row = byMember.get(digest([app, "group", group]), member, kind);
+      if (!row || !enabled.get(member) || expected !== revision(row)) {
+        db.exec("ROLLBACK");
+        return false;
+      }
+      if (action === "delete") remove.run(member, kind);
+      else correct.run(item!.value, Date.now(), member, kind);
+      db.exec("COMMIT");
+    } catch (error) {
+      db.exec("ROLLBACK");
+      throw error;
+    }
+    for (const listener of onChange) listener(member);
+    return true;
+  }
 
   function forMessage({ target, memberId, messageId, refMsgIdx }: Request, owner: boolean) {
     if (target.scene === "group" && (!memberId || !groups.has(target.groupId))) return;
     const peer = target.scene === "group" ? target.groupId : target.userId;
     const scope = [target.appId, target.scene, peer];
     const member = digest([...scope, memberId, owner]);
+    const groupScope = target.scene === "group" && !owner ? digest(scope) : null;
+    if (groupScope) associate.run(groupScope, member);
     const source = digest([...scope, messageId]);
     function describe(questions?: { text: string }[]) {
       return list.all(member).flatMap(({ kind, value }) => {
@@ -101,11 +154,12 @@ function initialize(db: DatabaseSync, groups: ReadonlySet<string>) {
     }
     function update(items: { kind: string; value: string; source: string }[]) {
       apply(() => {
-        for (const item of items) save.run(member, item.kind, item.value, item.source, Date.now());
+        for (const item of items) save.run(member, item.kind, item.value, item.source, Date.now(), groupScope);
       }, items.map(item => item.source));
     }
 
     return {
+      member,
       isReplay: () => !!applied.get(source),
       command(text: string): { text: string; reset?: boolean } {
         const active = enabled.get(member);
@@ -157,7 +211,7 @@ function initialize(db: DatabaseSync, groups: ReadonlySet<string>) {
       },
     };
   }
-  return { forMessage, close: () => db.close() };
+  return { forMessage, panelRows, panelEdit, onChange, close: () => db.close() };
 }
 
 export type MemberMemory = ReturnType<typeof openMemberMemory>;

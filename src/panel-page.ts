@@ -1,5 +1,6 @@
 import type { Status } from "./panel.ts";
 import { reasons, type InspectionStore } from "./inspection.ts";
+import { personaLimit, preferencesLimit, type PanelManagement } from "./panel-management.ts";
 
 const states = {
   online: ["在线", "QQ 网关已连接。"],
@@ -7,7 +8,57 @@ const states = {
   unconfigured: ["未配置", "当前面板未接入 QQ 机器人。"],
 };
 
-export function page(status?: Status, failed = false) {
+function escape(value: string) {
+  return value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;").replaceAll("'", "&#39;");
+}
+
+function managementPage(view: ReturnType<PanelManagement["view"]>) {
+  const groupPicker = view.groups.filter(group => group.memory).map(({ number }) =>
+    `<option value="${number}" ${view.selected === number ? "selected" : ""}>群 ${number}</option>`).join("");
+  return `
+<section aria-labelledby="persona"><h3 id="persona">人格与表达偏好</h3>
+<form action="/manage/persona" method="post">
+<label for="core">核心人格</label>
+<textarea id="core" name="core" rows="4" maxlength="${personaLimit}" required>${escape(view.core)}</textarea>
+<label for="preferences">扩展偏好</label>
+<textarea id="preferences" name="preferences" rows="3" maxlength="${preferencesLimit}">${escape(view.preferences)}</textarea>
+<button>保存人格</button>
+</form></section>
+<section aria-labelledby="groups"><h3 id="groups">群消息设置</h3>
+<p>权限取自部署配置。参与公开问答需要全量接收，主动开题还需要开启参与公开问答。</p>
+${view.groups.length ? view.groups.map(({ number, options }) => `
+<form action="/manage/group" method="post"><fieldset>
+<legend>群 ${number}</legend><input type="hidden" name="group" value="${number}">
+${options.map(option => `<label class="option"><input type="checkbox" name="feature" value="${option.feature}"
+  ${option.enabled ? "checked" : ""} ${option.permitted ? "" : "disabled"}>${option.label}${option.permitted ? "" : "（未授权）"}</label>`).join("")}
+<button>保存群 ${number} 设置</button>
+</fieldset></form>`).join("") : "<p>部署配置中暂无群。</p>"}</section>
+<section aria-labelledby="memory"><h3 id="memory">成员记忆</h3>
+${groupPicker ? `<form action="/" method="get"><label for="memory-group">查看群记忆</label>
+<select id="memory-group" name="group" required><option value="">选择群</option>${groupPicker}</select>
+<button>查看记忆</button></form>` : "<p>暂无允许面板访问的群记忆。</p>"}
+${view.rows ? `
+<h4>群 ${view.selected} 的记忆</h4>
+${view.rows.entries.length ? view.rows.entries.map((row, index) => `
+<form action="/manage/memory" method="post"><fieldset>
+<legend>${escape(row.kind)} · 成员 ${row.member.slice(0, 12)}</legend>
+<input type="hidden" name="group" value="${view.selected}">
+<input type="hidden" name="entry" value="${escape(row.entry)}">
+<label for="entry-${index}">当前${escape(row.kind)}</label>
+<select id="entry-${index}" name="value">${row.choices.map(choice =>
+  `<option ${choice === row.value ? "selected" : ""}>${escape(choice)}</option>`).join("")}</select>
+<div class="actions"><button name="action" value="correct">更正</button>
+<button name="action" value="delete" class="secondary">删除</button></div>
+</fieldset></form>`).join("") : "<p>本页暂无成员记忆。</p>"}
+<nav aria-label="记忆分页">
+${view.offset >= 40 ? `<a href="/?group=${view.selected}&amp;offset=${view.offset - 40}">上一页</a>` : ""}
+${view.rows.more ? `<a href="/?group=${view.selected}&amp;offset=${view.offset + 40}">下一页</a>` : ""}
+</nav>` : ""}
+</section>`;
+}
+
+export function page(status?: Status, failed = false, view?: ReturnType<PanelManagement["view"]>, error?: string, saved = false) {
   return `<!doctype html>
 <html lang="zh-CN"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -16,6 +67,7 @@ export function page(status?: Status, failed = false) {
 *{box-sizing:border-box}
 body{margin:0;background:#f4f6f5;color:#142b2a;font:16px/1.6 system-ui,sans-serif;display:grid;min-height:100svh;place-items:center;padding:20px}
 main{width:min(100%,420px);padding:clamp(24px,6vw,40px);background:white;border:1px solid #d8e1df;border-radius:12px;box-shadow:0 8px 30px #17332b08}
+main.manage{width:min(100%,720px)}
 header,footer,h2{display:flex;align-items:center;gap:12px}
 header{font-weight:750;font-size:21px;letter-spacing:-.6px}
 svg{background:#095e51;border-radius:8px}
@@ -23,6 +75,15 @@ h1{font-size:26px;margin:32px 0 18px}
 label,footer,p{color:#526463;font-size:14px}
 input,button{font:inherit;border-radius:6px;width:100%;padding:11px 14px}
 input{border:1px solid #adbfba;margin:6px 0 18px}
+textarea,select{display:block;width:100%;font:inherit;border:1px solid #adbfba;border-radius:6px;padding:10px;margin:4px 0 14px}
+textarea{resize:vertical}
+section{border-top:1px solid #e2e9e6;margin-top:24px;padding-top:8px}
+fieldset{min-width:0;border:1px solid #d8e1df;border-radius:6px;margin:12px 0;padding:14px}
+.option{display:flex;align-items:center;gap:8px;margin-bottom:8px}
+.option input{width:auto;margin:0;accent-color:#095e51}
+.actions,nav{display:flex;gap:8px}
+.secondary{background:white;color:#095e51;border:1px solid #adbfba}
+.secondary:hover{background:#edf6f4}
 button,a{cursor:pointer;background:#095e51;border:0;color:white;font-weight:600}
 a{display:block;border-radius:6px;padding:11px;text-align:center;text-decoration:none}
 button:hover,a:hover{background:#06493e}
@@ -36,7 +97,7 @@ h2:before{content:"";width:10px;height:10px;background:#798687;border-radius:50%
 .online:before{background:#148459}.offline:before{background:#cb611e}
 [role=alert]{color:#a32b22}
 </style></head>
-<body><main>
+<body><main${view ? ' class="manage"' : ""}>
 <header><svg width="36" height="36" viewBox="0 0 36 36" aria-hidden="true">
 <path d="M8 24V14Q8 11 11 11H25Q28 11 28 14V22Q28 25 25 25H14L8 29Z M18 11V6 M14 16V20 M22 16V20" stroke="white" stroke-width="2" fill="none" stroke-linejoin="round"/></svg>PQbot</header>
 ${status ? `
@@ -44,6 +105,8 @@ ${status ? `
 <h2 class="${status}">${states[status][0]}</h2>
 <p>${states[status][1]}</p>
 <nav class="actions"><a href="/">刷新状态</a><a href="/inspection">检查回复</a></nav>
+${error ? `<p role="alert">${escape(error)}</p>` : saved ? '<p role="status">已保存。</p>' : ""}
+${view ? managementPage(view) : ""}
 <footer>本地管理员<form action="/logout" method="post"><button>退出登录</button></form></footer>
 ` : `
 <h1>登录管理面板</h1>

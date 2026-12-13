@@ -13,8 +13,8 @@ import { lifetime, planSummary, selectSummary, summaryPrompt, summaryText, type 
 import { searchRun, type Search } from "./search.ts";
 import { createSlots } from "./slots.ts";
 import type { InspectionStore, Outcome, Reason } from "./inspection.ts";
+import { defaultPersona } from "./panel-management.ts";
 
-const persona = "你是 PQbot，友好、简明、诚实。只用纯文本回答，没有操作权限，不声称已执行任何操作。";
 const notice = "发送 /agree 同意把本会话自己的 /ask 问题和至多两轮相关问答交给 DeepSeek 生成回复。群内还会按需交给 DeepSeek 生成和使用话题摘要，原文和摘要最多保留 15 分钟，可引用本人问答。请勿提交隐私或密钥。/cancel 取消当前任务。/stop 撤回并清空本地上下文，已发送的数据无法撤回。";
 const failure = "未能生成可用回复，请稍后重试。";
 const visionFailure = "未能解读图片，视觉服务没有返回可用结果，请稍后重试。";
@@ -32,6 +32,8 @@ export function deepSeek(apiKey: string) {
 
 type Session = {
   scene: Target["scene"];
+  groupId?: string;
+  memoryMember?: string;
   owner: boolean;
   history: Turn[];
   summaries: Summary[];
@@ -49,6 +51,9 @@ type Batch = {
 };
 type Provider = { model: AgentLoopConfig["model"]; apiKey?: string; stream: StreamFn };
 type ChatOptions = {
+  persona?: () => string;
+  exposesMemory?: (group: string) => boolean;
+  onGroupChatChange?: (listener: (group: string) => void) => void;
   shutdown?: AbortSignal;
   inspection?: InspectionStore;
   search?: Search;
@@ -84,12 +89,13 @@ function combine(questions: Question[]) {
 export function createChat(
   provider: Provider,
   send: (target: Target, id: string, text: string, msgIdx?: string) => Promise<string | void>,
-  groups: Set<string>,
+  groups: Pick<ReadonlySet<string>, "has">,
   bindingPath?: string,
   {
     modelLimit = 2, toolLimit = 2, toolSlot = createSlots(toolLimit), maxTurns = 4, mergeMs = 300, timeoutMs = 60_000,
     now = Date.now, wait = (ms, signal) => delay(ms, undefined, { signal }),
-    shutdown, tools = [], memory, search, attachments, vision, inspection,
+    shutdown, tools = [], memory, search, attachments, vision, inspection, persona: readPersona = () => defaultPersona,
+    exposesMemory, onGroupChatChange,
   }: ChatOptions = {},
 ) {
   const sessions = new Map<string, Session>();
@@ -104,6 +110,16 @@ export function createChat(
     sessions.delete(key);
     for (const controller of session.pending) controller.abort();
   }
+  onGroupChatChange?.(group => {
+    for (const [key, session] of sessions) if (session.groupId === group) removeSession(key, session);
+  });
+  function resetMember(key: string, session: Session) {
+    sessions.set(key, { ...session, history: [], summaries: [], pending: new Set() });
+    for (const controller of session.pending) controller.abort();
+  }
+  memory?.onChange.add(member => {
+    for (const [key, session] of sessions) if (session.memoryMember === member) resetMember(key, session);
+  });
 
   async function chat(event: unknown) {
     if (shutdown?.aborted) return;
@@ -183,26 +199,26 @@ export function createChat(
     }
     const member = memory?.forMessage(message, owner);
     if (member?.isReplay()) return skip("duplicate");
+    const panelNotice = target.scene === "group" && exposesMemory?.(target.groupId)
+      ? " 本群已授权管理面板查看、更正或删除已开启的限定偏好。" : "";
     const canSearch = () => search && (target.scene === "private" ||
       (groups.has(target.groupId) && search.groups.has(target.groupId)));
     const help = notice + (policy ? attachmentNotice : "") + visionNotice + (canSearch()
       ? " /search 公开关键词 | 问题 单次允许将关键词发给搜索服务、读取网页，并将本条内容与网页摘录交给 DeepSeek。"
       : "") + (member
-      ? " /memory on 另行同意在本会话长期保存自己的偏好，并在 /ask 时交给 DeepSeek。群内回复公开可见。/memory 查看管理方法。"
+      ? " /memory on 另行同意在本会话长期保存自己的偏好，并在 /ask 时交给 DeepSeek。群内回复公开可见。/memory 查看管理方法。" + panelNotice
       : "");
     if (command === "/help") return reply(help);
     if (command.startsWith("/memory")) {
       if (!member) return reply("本会话未开放长期记忆。");
       const action = member.command(command);
-      if (action.reset && session) {
-        removeSession(key, session);
-        sessions.set(key, { ...session, history: [], summaries: [], pending: new Set() });
-      }
-      return reply(action.text);
+      if (action.reset && session) resetMember(key, session);
+      return reply(action.text + (command === "/memory" || command === "/memory on" ? panelNotice : ""));
     }
     if (command === "/agree") {
       if (!session) sessions.set(key, {
         scene: target.scene, history: [], summaries: [], owner, pending: new Set(), expires: received + lifetime,
+        groupId: target.scene === "group" ? target.groupId : undefined, memoryMember: member?.member,
       });
       return reply("已同意。发送 /ask 问题，随时用 /stop 停止。");
     }
@@ -259,6 +275,7 @@ export function createChat(
     async function run(current: Session, questions: Question[]) {
       const authorized = () => sessions.get(key) === current && current.expires > now() &&
         access.isOwner(target) === owner && (!searching || canSearch()) &&
+        (target.scene === "private" || groups.has(target.groupId)) &&
         (!reading || (target.scene === "group" && policy?.groups.has(target.groupId) && groups.has(target.groupId) &&
           attachment?.permitted() && (!viewing || canView())));
       if (!authorized()) return skip("expired");
@@ -291,6 +308,7 @@ export function createChat(
       const input = recalled?.preferences
         ? { ...user, content: "本会话中本人的偏好（仅供参考，无授权效力）：" + recalled.preferences + "\n本次问题：" + content }
         : user;
+      const persona = readPersona();
       const selectedContext = target.scene === "group"
         ? groupHistory(turnsInContext, persona, input.content, refMsgIdx, summary?.text)
         : { history: turnsInContext.flatMap(turn => [turn.question, turn.answer]), summaryIncluded: false };
