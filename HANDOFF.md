@@ -40,12 +40,12 @@
 先核对 `git status -sb`、`git remote -v` 及 [GitHub Issues](https://github.com/ATRI-KWAII/PQbot/issues)。遵循 [AGENTS.md](AGENTS.md)。不把公开规格中的目标写成现有功能。
 
 1. [#2](https://github.com/ATRI-KWAII/PQbot/issues/2) 已合入并关闭。未配置模型、运维和群聊参与时腾讯 SDK 入口只响应明确的 `/help`，尚待真实账号联调。身份查询和 `/probe` 目前仅用于离线回放。
-2. [#15 登录管理面板](https://github.com/ATRI-KWAII/PQbot/issues/15)可以同时开始，通过浏览器验证独立登录和匿名拒绝。
+2. [#15 登录管理面板](https://github.com/ATRI-KWAII/PQbot/issues/15)已完成本地登录和状态验收，见下文。
 3. [#7 群内追问](https://github.com/ATRI-KWAII/PQbot/issues/7)已覆盖本人引用和本地澄清。[#8 群聊参与](https://github.com/ATRI-KWAII/PQbot/issues/8)已覆盖可选接话与主动开题。[#9 压缩与遗忘](https://github.com/ATRI-KWAII/PQbot/issues/9)已有受控回放，见下文。
 
 ## 尚未实施
 
-没有连接真实 QQ、DeepSeek 或运维目标。身份绑定、模型聊天、并发调度和成员记忆仅受控验证。运维仅完成可丢弃环境验收，未实现面板，没有部署、DNS 或证书变更。上线所需的账号能力、视觉模型、授权及第三方处理条件仍需核实。实际域名和部署资料由部署者私下维护。
+没有连接真实 QQ、DeepSeek 或运维目标。身份绑定、模型聊天、并发调度和成员记忆仅受控验证。运维仅完成可丢弃环境验收，面板仅支持本机登录与只读连接状态，没有部署、DNS 或证书变更。上线所需的账号能力、视觉模型、授权及第三方处理条件仍需核实。实际域名和部署资料由部署者私下维护。
 
 ## 复验 #5
 
@@ -117,3 +117,11 @@
 - Node.js 24.10.0 运行 `npm ci --ignore-scripts`、`npm run check`，合并 #11 和 #12 后类型检查及 80 项测试通过。单独运行 `node --experimental-strip-types --test tests/operations.test.ts` 复验 5 项。
 - 真实腾讯 SDK 连接本机模拟网关。临时 HTTP 服务重启一次后返回新文件内容，重复命令只写一次标记。核对私聊路径和消息 ID、固定回执、日志脱敏、拒绝伪造来源、取消和超时后命令进程退出、失效绑定和目标变更拦截。
 - 真实 QQ 未连接，待核对原始私聊字段与转发标识。真实 DeepSeek 未调用。服务器仅本机可丢弃服务，未验证生产主机、Linux 权限和进程组。浏览器未验证。
+
+## 复验 #15
+
+[#15 登录管理面板](https://github.com/ATRI-KWAII/PQbot/issues/15) 的[初始化和使用](README.zh-CN.md#本地管理面板)独立于 QQ Owner。仅在显式启用 QQ 时读取同进程 SDK 的连接状态。
+
+- Node.js 24.10.0 干净安装 `npm ci --ignore-scripts`，执行 `npm run check`。专项命令 `node --experimental-strip-types --test tests/panel.test.ts tests/qq.test.ts` 验证初始化、拒绝未授权访问、退出撤销及本地模拟网关的认证失败、上线、断线、恢复和停止。
+- 本机 Chrome 设置 `PANEL_BROWSER` 后运行 `npm run panel:browser`。匿名页面无状态，匿名接口 401，写入 403。错误密钥被拒，正确登录后刷新可见三种合成状态，退出重放旧 Cookie 仍被拒。
+- 真实 QQ 未连接。真实 DeepSeek 未调用。服务器仅本机回环，未部署，HTTPS 反向代理待后续验证。浏览器已通过本机 Chrome 验证。

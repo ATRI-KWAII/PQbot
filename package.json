@@ -13,6 +13,9 @@
     "node": ">=22.19.0"
   },
   "scripts": {
+    "panel:init": "node --experimental-strip-types src/panel.ts --init",
+    "panel": "node --experimental-strip-types src/panel.ts",
+    "panel:browser": "node --experimental-strip-types --test tests/panel.browser.ts",
     "replay": "node --experimental-strip-types src/replay.ts",
     "replay:group": "node --experimental-strip-types examples/group.ts",
     "replay:summary": "node --experimental-strip-types examples/summary.ts",
@@ -29,6 +32,7 @@
   "devDependencies": {
     "@types/node": "^24.0.0",
     "@types/ws": "^8.18.2",
+    "playwright-core": "1.65.2",
     "typescript": "~7.0.2",
     "ws": "^8.23.2"
   }

@@ -6,7 +6,7 @@
 
 ## Project status
 
-You can replay synthetic QQ messages offline. Tests run the Tencent Node.js SDK against a local gateway and the Pi Agent Loop with an in-memory model. Live QQ delivery still needs verification. Optional DeepSeek chat requires DEEPSEEK_API_KEY and per-user consent. Group chat also requires QQBOT_CHAT_GROUPS. Send `/help`, `/agree`, then `/ask ping`. Use `/stop` to revoke consent. See the [smoke test](README.zh-CN.md#deepseek-真机冒烟). Opt-in [Owner operations](README.zh-CN.md#主人私聊运维) have been tested with a disposable local service. The dashboard is planned work. **There is no production bot to run yet.**
+You can replay synthetic QQ messages offline. Tests run the Tencent Node.js SDK against a local gateway and the Pi Agent Loop with an in-memory model. Live QQ delivery still needs verification. Optional DeepSeek chat requires DEEPSEEK_API_KEY and per-user consent. Group chat also requires QQBOT_CHAT_GROUPS. Send `/help`, `/agree`, then `/ask ping`. Use `/stop` to revoke consent. See the [smoke test](README.zh-CN.md#deepseek-真机冒烟). Opt-in [Owner operations](README.zh-CN.md#主人私聊运维) have been tested with a disposable local service. Run `npm run panel:init` once, then `npm run panel`. Open http://127.0.0.1:8787 and sign in with the key from `credentials/panel.key`. See [local status and browser tests](README.zh-CN.md#本地管理面板). **There is no production bot to run yet.**
 
 ## Verify the foundation
 

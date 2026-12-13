@@ -1,0 +1,105 @@
+import { randomBytes, timingSafeEqual } from "node:crypto";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+import { once } from "node:events";
+import { page } from "./panel-page.ts";
+
+export type Status = "online" | "offline" | "unconfigured";
+const lifetime = 30 * 60_000;
+const randomKey = () => randomBytes(32).toString("hex");
+const keyFile = "credentials/panel.key";
+
+export async function listenPanel(key: string, status: () => Status, port = 8787) {
+  if (!/^[a-f0-9]{64}$/.test(key)) throw new Error("Invalid panel key");
+  const sessions = new Map<string, number>();
+  let origin: string;
+  const server = createServer(async (req, res) => {
+    const reply = (code: number, body = "", type = "text/html") => {
+      res.writeHead(code, { "Content-Type": type + "; charset=utf-8" });
+      res.end(body);
+    };
+    const redirect = () => {
+      res.setHeader("Location", "/");
+      reply(303);
+    };
+    res.setHeader("Cache-Control", "no-store");
+    res.setHeader("Content-Security-Policy", "default-src 'none'; connect-src 'self'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'");
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    res.setHeader("Referrer-Policy", "same-origin");
+    if ("http://" + req.headers.host !== origin) return reply(403);
+
+    const id = req.headers.cookie?.match(/(?:^|;\s*)pq_session=([a-f0-9]{64})(?:;|$)/)?.[1];
+    const now = Date.now();
+    for (const [token, expiry] of sessions) if (expiry <= now) sessions.delete(token);
+    const active = id && sessions.has(id);
+    if (req.method === "GET") {
+      if (req.url === "/") return reply(200, page(active ? status() : undefined));
+      if (req.url === "/api/status") {
+        if (!active) return reply(401);
+        return reply(200, JSON.stringify({ status: status() }), "application/json");
+      }
+      return reply(404);
+    }
+    if (req.method !== "POST" || req.headers.origin !== origin) return reply(403);
+    const cookie = (token: string, seconds: number) => res.setHeader("Set-Cookie",
+      `pq_session=${token}; Path=/; Max-Age=${seconds}; HttpOnly; SameSite=Strict`);
+    if (req.url === "/logout" && active) {
+      sessions.delete(id);
+      cookie("", 0);
+      return redirect();
+    }
+    if (req.url !== "/login") return reply(403);
+    if (req.headers["content-type"]?.split(";")[0]?.trim() !== "application/x-www-form-urlencoded") return reply(415);
+    let body = "";
+    try {
+      for await (const chunk of req) {
+        if (body.length + chunk.length > 256) return reply(413);
+        body += chunk.toString("latin1");
+      }
+    } catch {
+      return reply(400);
+    }
+    const supplied = new URLSearchParams(body).get("key") ?? "";
+    if (!/^[a-f0-9]{64}$/.test(supplied) || !timingSafeEqual(Buffer.from(key), Buffer.from(supplied))) {
+      return reply(401, page(undefined, true));
+    }
+    if (id) sessions.delete(id);
+    if (sessions.size >= 16) sessions.delete(sessions.keys().next().value!);
+    const token = randomKey();
+    sessions.set(token, Date.now() + lifetime);
+    cookie(token, lifetime / 1000);
+    redirect();
+  });
+  server.listen(port, "127.0.0.1");
+  await once(server, "listening");
+  const address = server.address();
+  if (!address || typeof address === "string") throw new Error("Missing panel address");
+  origin = "http://127.0.0.1:" + address.port;
+  return { server, origin };
+}
+
+if (import.meta.main) {
+  const mode = process.argv[2];
+  try {
+    if (mode === "--init") {
+      mkdirSync("credentials", { recursive: true, mode: 0o700 });
+      writeFileSync(keyFile, randomKey(), { flag: "wx", mode: 0o600 });
+      console.log("已创建本地管理密钥，请从 credentials/panel.key 读取。");
+    } else {
+      if (mode && mode !== "--with-qq") throw new Error("Unknown option");
+      let connected = () => false;
+      const enabled = mode === "--with-qq" && process.env.QQBOT_APP_ID?.trim() && process.env.QQBOT_APP_SECRET?.trim();
+      const { origin } = await listenPanel(readFileSync(keyFile, "utf8"),
+        () => !enabled ? "unconfigured" : connected() ? "online" : "offline");
+      console.log("管理面板 " + origin);
+      if (enabled) {
+        const { runQQ } = await import("./qq.ts");
+        await runQQ(process.env, console.error, undefined, undefined, undefined, read => { connected = read; });
+      }
+    }
+  } catch {
+    console.error(mode === "--init" ? "无法初始化，请检查目录权限或已有密钥。" :
+      "无法启动，请检查参数、管理密钥和本地端口。");
+    process.exitCode = 1;
+  }
+}

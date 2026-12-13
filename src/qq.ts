@@ -44,6 +44,7 @@ export async function runQQ(
   signal?: AbortSignal,
   endpoints?: { baseUrl: string; tokenBaseUrl: string },
   provider?: Parameters<typeof createChat>[0],
+  observeConnection?: (read: () => boolean) => void,
 ) {
   const appId = env.QQBOT_APP_ID?.trim();
   const appSecret = env.QQBOT_APP_SECRET?.trim();
@@ -144,6 +145,7 @@ export async function runQQ(
         });
       } else if (!msg.attachments?.length && !event.quoted && event.text.trim() === "/help") handle(event);
     });
+    observeConnection?.(() => bot.connectionState === "connected");
     await bot.start(signal);
     return true;
   } catch {
@@ -151,6 +153,7 @@ export async function runQQ(
     return false;
   } finally {
     clearInterval(poll);
+    observeConnection?.(() => false);
     memory?.close();
   }
 }

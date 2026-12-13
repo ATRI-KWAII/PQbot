@@ -49,13 +49,20 @@ test("SDK token rejection, delivery and reconnect", { timeout: 15000 }, async t 
   assert.ok(addr && typeof addr === "object");
   const baseUrl = "http://127.0.0.1:" + addr.port;
   const logs: string[] = [];
-  const start = () => runQQ(env, s => logs.push(s), stop.signal, { baseUrl, tokenBaseUrl: baseUrl });
+  let connected = () => false;
+  const observed: boolean[] = [];
+  const start = () => runQQ(env, s => {
+    logs.push(s);
+    if (s === "QQ 已连接" || s === "QQ 已恢复") observed.push(connected());
+  }, stop.signal, { baseUrl, tokenBaseUrl: baseUrl }, undefined, read => { connected = read; });
   assert.equal(await start(), false);
+  assert.equal(connected(), false);
   assert.match(logs.join(""), /认证/);
   reject = false;
   let connections = 0;
   ws.on("connection", socket => {
     connections++;
+    if (connections === 2) observed.push(connected());
     socket.send(JSON.stringify({ op: 10, d: { heartbeat_interval: 30000 } }));
     socket.once("message", data => {
       let s = 0;
@@ -83,6 +90,8 @@ test("SDK token rejection, delivery and reconnect", { timeout: 15000 }, async t 
   t.after(() => clearTimeout(timer));
   assert.equal(await start(), true);
   assert.equal(connections, 2, logs.join(","));
+  assert.deepEqual(observed, [true, false, true]);
+  assert.equal(connected(), false);
   const help = "PQbot 帮助：私聊发送 /help，或在群里 @我并发送 /help。";
   assert.deepEqual(sent.sort(), [
     ["/v2/groups/room/messages", "last", help],
