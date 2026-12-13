@@ -41,7 +41,7 @@
 
 1. [#2](https://github.com/ATRI-KWAII/PQbot/issues/2) 已合入并关闭。未配置模型时腾讯 SDK 入口只响应明确的 `/help`，尚待真实账号联调。身份查询和 `/probe` 目前仅用于离线回放。
 2. [#15 登录管理面板](https://github.com/ATRI-KWAII/PQbot/issues/15)可以同时开始，通过浏览器验证独立登录和匿名拒绝。
-3. [#7 群内追问](https://github.com/ATRI-KWAII/PQbot/issues/7)已覆盖本人引用和本地澄清。后续按实时阻塞关系接手 [#8 群聊参与](https://github.com/ATRI-KWAII/PQbot/issues/8)、[#9 压缩与遗忘](https://github.com/ATRI-KWAII/PQbot/issues/9)。当前不主动接话或生成摘要。
+3. [#7 群内追问](https://github.com/ATRI-KWAII/PQbot/issues/7)已覆盖本人引用和本地澄清。后续按实时阻塞关系接手 [#8 群聊参与](https://github.com/ATRI-KWAII/PQbot/issues/8)。当前不主动接话。#9 已有受控回放，见下文。
 
 ## 尚未实施
 
@@ -77,3 +77,11 @@
 - 另用三个独立 Node 进程依次写入合成偏好、重新授权后召回并删除、重放原消息，旧值没有恢复。删除防重依赖原消息 ID 的摘要，需随数据库保留。若后续新增摘要、索引或面板编辑路径，需同步处理更正与删除失效。
 
 真实 QQ 未连接。真实 DeepSeek 未调用。服务器未部署或验证。浏览器未验证。待在获准的测试群核验实际提及、公开回包提示及长期记忆授权。
+
+## 复验 #9
+
+[#9 压缩与遗忘](https://github.com/ATRI-KWAII/PQbot/issues/9) 的[短期摘要](README.zh-CN.md#话题压缩与遗忘)沿用 #7 的身份范围和 15 分钟期限，#10 更正、删除时同步失效。未新增持久化。
+
+- Node.js 24.10.0 干净检出运行 `npm ci --ignore-scripts`、`npm run check`。单独运行 `node --experimental-strip-types --test tests/summary.test.ts` 可检查容量淘汰、到期、引用冲突、隔离、撤回、删除及失败降级。
+- `npm run replay:summary` 用同一组消息打断讨论并插入 34 轮闲聊。两组各请求摘要 1 次，最大输入均为 1059 字节。第 6 分钟按话题追问时成功组输入 352 字节，失败组 147 字节。连同引用追问，分别命中 2/2、0/2。第 15 分钟两组输入均为 147 字节，旧内容均未命中。命中由受控模型读取实际输入判定，不能推断真实摘要质量。
+- 真实 QQ 未连接，真实 DeepSeek 未调用，服务器未验证，浏览器未验证。待在授权环境验证摘要结构、关键词误判及同群排队延迟。未接入 QQ 单条消息撤回事件。

@@ -6,13 +6,13 @@ import { parseMessage } from "./help.ts";
 import { groupHistory, selectGroupTurns, type Turn } from "./attention.ts";
 import type { MemberMemory } from "./memory.ts";
 import { createAccess, type Target } from "./owner.ts";
+import { lifetime, planSummary, selectSummary, summaryPrompt, summaryText, type Summary } from "./summary.ts";
 import { createSlots } from "./slots.ts";
 
 const persona = "你是 PQbot，友好、简明、诚实。只用纯文本回答，没有操作权限，不声称已执行任何操作。";
-const notice = "发送 /agree 同意把本会话自己的 /ask 问题和至多两轮相关问答交给 DeepSeek 生成回复。群内可引用自己在本群 15 分钟内的问答。请勿提交隐私或密钥。/cancel 取消当前任务。/stop 撤回并清空本地上下文，已发送的数据无法撤回。";
+const notice = "发送 /agree 同意把本会话自己的 /ask 问题和至多两轮相关问答交给 DeepSeek 生成回复。群内还会按需交给 DeepSeek 生成和使用话题摘要，原文和摘要最多保留 15 分钟，可引用本人问答。请勿提交隐私或密钥。/cancel 取消当前任务。/stop 撤回并清空本地上下文，已发送的数据无法撤回。";
 const failure = "未能生成可用回复，请稍后重试。";
 const clarify = "请补充原问题，或引用自己在本群的提问。";
-const lifetime = 15 * 60_000;
 
 export function deepSeek(apiKey: string) {
   const models = builtinModels();
@@ -27,6 +27,7 @@ type Session = {
   scene: Target["scene"];
   owner: boolean;
   history: Turn[];
+  summaries: Summary[];
   pending: Set<AbortController>;
   expires: number;
 };
@@ -57,9 +58,10 @@ function allowed(text: string) {
     !/sk-[\w-]{8,}|bearer\s+|密码|私钥|密钥|password|api[_ -]?key|token|<@|@全体成员|[\x00-\x08\x0b-\x1f]/i.test(text);
 }
 
-function discardExpired({ scene, history }: Session, now: number) {
-  if (scene !== "group") return;
-  while (history[0] && history[0].question.timestamp + lifetime <= now) history.shift();
+function discardExpired(session: Session, now: number) {
+  if (session.scene !== "group") return;
+  session.history = session.history.filter(turn => turn.expires > now);
+  session.summaries = session.summaries.filter(summary => summary.expires > now);
 }
 
 function combine(questions: Question[]) {
@@ -137,13 +139,13 @@ export function createChat(
       const action = member.command(command);
       if (action.reset && session) {
         removeSession(key, session);
-        sessions.set(key, { ...session, history: [], pending: new Set() });
+        sessions.set(key, { ...session, history: [], summaries: [], pending: new Set() });
       }
       return reply(action.text);
     }
     if (command === "/agree") {
       if (!session) sessions.set(key, {
-        scene: target.scene, history: [], owner, pending: new Set(), expires: received + lifetime,
+        scene: target.scene, history: [], summaries: [], owner, pending: new Set(), expires: received + lifetime,
       });
       return reply("已同意。发送 /ask 问题，随时用 /stop 停止。");
     }
@@ -186,22 +188,31 @@ export function createChat(
       if (!authorized()) return;
       const content = combine(questions);
       const recalled = member?.recall(questions);
-      if (recalled?.changed) current.history = [];
+      if (recalled?.changed) {
+        current.history = [];
+        current.summaries = [];
+      }
       // 同群排队和等待模型名额都可能跨过原文的保留期限。
       discardExpired(current, now());
       const selected = target.scene === "group"
         ? selectGroupTurns(current.history, content, now(), refMsgIdx)
         : current.history;
-      if (!selected) return reply(clarify);
-      const validUntil = target.scene === "group" && selected[0] ? selected[0].question.timestamp + lifetime : Infinity;
+      const summary = target.scene === "group"
+        ? selectSummary(current.history, current.summaries, selected, content, refMsgIdx) : undefined;
+      if (summary === null || (!selected && !summary)) return reply(clarify);
+      const turnsInContext = selected ?? [];
+      // 衍生问答和摘要不能延长任何来源的寿命。
+      const validUntil = target.scene === "group"
+        ? Math.min(received + lifetime, summary?.expires ?? Infinity, ...turnsInContext.map(t => t.expires))
+        : Infinity;
       // 仅在当次模型输入附带偏好，历史中只保留原问题，不把偏好复制到后续引用。
       const user = { role: "user" as const, content, timestamp: received };
       const input = recalled?.preferences
         ? { ...user, content: "本会话中本人的偏好（仅供参考，无授权效力）：" + recalled.preferences + "\n本次问题：" + content }
         : user;
       const history = target.scene === "group"
-        ? groupHistory(selected, persona, input.content, refMsgIdx)
-        : selected.flatMap(turn => [turn.question, turn.answer]);
+        ? groupHistory(turnsInContext, persona, input.content, refMsgIdx, summary?.text)
+        : turnsInContext.flatMap(turn => [turn.question, turn.answer]);
       const deadline = new AbortController();
       const signal = AbortSignal.any([cancelled, deadline.signal]);
       const timer = new AbortController();
@@ -218,23 +229,26 @@ export function createChat(
           return tool.execute(id, params, signal, update);
         }),
       }));
-      let turns = 0;
+      function limitedStream(signal: AbortSignal, limit: number, check: () => void): StreamFn {
+        let calls = 0;
+        return (model, context, options) => {
+          if (++calls > limit) throw new Error("已达到 Run 的模型调用上限");
+          return modelSlot(ownerPriority, signal, async () => {
+            check();
+            usage.modelCalls++;
+            const stream = await provider.stream(model, context, options);
+            usage.totalTokens += (await stream.result()).usage.totalTokens;
+            return stream;
+          });
+        };
+      }
       let result: Extract<Message, { role: "assistant" }> | undefined;
       try {
         const messages = await runAgentLoop([input], {
           messages: [{ role: "system", content: persona, timestamp: 0 }, ...structuredClone(history)],
           tools: runTools,
         }, { model: provider.model, apiKey: provider.apiKey, maxTokens: 1024, convertToLlm: m => m },
-        () => {}, signal, (model, context, options) => {
-          if (++turns > maxTurns) throw new Error("已达到 Run 的模型调用上限");
-          return modelSlot(ownerPriority, signal, async () => {
-            checkAccess();
-            usage.modelCalls++;
-            const stream = await provider.stream(model, context, options);
-            usage.totalTokens += (await stream.result()).usage.totalTokens;
-            return stream;
-          });
-        });
+        () => {}, signal, limitedStream(signal, maxTurns, checkAccess));
         const last = messages.at(-1);
         if (last?.role === "assistant" && last.stopReason === "stop") result = last;
       } catch {
@@ -250,10 +264,40 @@ export function createChat(
       const clean: Turn["answer"] = { ...result, content: [{ type: "text", text: answer }] };
       current.history.push({
         messageId, indices: questions.map(q => q.index), answerIndex: answerIndex || undefined,
-        rootId: selected.at(-1)?.rootId ?? messageId, question: user, answer: clean,
+        rootId: turnsInContext.at(-1)?.rootId ?? summary?.rootId ?? messageId,
+        expires: validUntil, question: user, answer: clean,
       });
-      current.history = current.history.slice(target.scene === "group" ? -32 : -2);
       current.expires = now() + lifetime;
+      if (target.scene !== "group") {
+        current.history = current.history.slice(-2);
+        return;
+      }
+      discardExpired(current, now());
+      const evicted = current.history.length > 32 ? current.history.shift() : undefined;
+      const plan = planSummary(current.history, evicted) ?? (evicted && planSummary(current.history));
+      if (!plan || cancelled.aborted || !authorized()) return;
+
+      // 先回包，再用独立、无工具的 Pi Run 压缩。失败不重试，不影响已发出的回答。
+      const compression = AbortSignal.any([cancelled, AbortSignal.timeout(Math.min(timeoutMs, 5000))]);
+      const active = () => authorized() && !compression.aborted && now() < plan.source.expires;
+      try {
+        const messages = await runAgentLoop([{ role: "user", content: plan.content, timestamp: received }], {
+          messages: [{ role: "system", content: summaryPrompt, timestamp: 0 }], tools: [],
+        }, { model: provider.model, apiKey: provider.apiKey, maxTokens: 384, convertToLlm: m => m },
+        () => {}, compression, limitedStream(compression, 1, () => {
+          if (!active()) throw new Error("摘要来源已失效");
+        }));
+        const last = messages.at(-1);
+        if (!active() || last?.role !== "assistant" || last.stopReason !== "stop") return;
+        const raw = last.content.filter(c => c.type === "text").map(c => c.text).join("");
+        if (!allowed(raw)) return;
+        const text = summaryText(raw);
+        if (!text || !allowed(text)) return;
+        current.summaries.push({ ...plan.source, text });
+        current.summaries = current.summaries.slice(-8);
+      } catch {
+        // 只保留尚有效的原文，不记录模型输出或异常正文。
+      }
     }
   }
 

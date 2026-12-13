@@ -57,7 +57,9 @@ For example, send `/ask 我喜欢用 Java 举例。` and then `/ask 举例说明
 
 ## How a conversation should work
 
-Future work includes deciding when to participate in authorized group discussions and summarizing useful interrupted topics.
+Group consent includes on-demand summarization of your own discussions by DeepSeek. Up to eight in-memory summaries per member and group can restore an interrupted topic within the same 10 KiB input budget. They expire with their earliest source, within 15 minutes. Run `npm run replay:summary` to compare successful and failed compression. See the [retention rules](README.zh-CN.md#话题压缩与遗忘).
+
+Future work includes deciding when to participate in authorized group discussions.
 
 | Where you speak | Mode | Planned capabilities |
 | --- | --- | --- |

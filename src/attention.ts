@@ -5,29 +5,38 @@ export type Turn = {
   indices: string[];
   answerIndex?: string;
   rootId: string;
+  expires: number;
+  attempted?: boolean;
   question: UserMessage & { content: string };
   answer: AssistantMessage & { content: [TextContent] };
 };
 
 // 以 UTF-8 字节保守估算文本用量。当前问题和直接引用各限 1500 个 UTF-16 单元，
 // 两者加人格可完整保留。空间不足时只保留直接引用的那条，不截断原文。
-export function groupHistory(turns: Turn[], persona: string, question: string, refMsgIdx?: string): Message[] {
+export function groupHistory(turns: Turn[], persona: string, question: string, refMsgIdx?: string, summary?: string): Message[] {
   let remaining = 10 * 1024 - Buffer.byteLength(persona) - Buffer.byteLength(question);
   const history: Message[] = [];
   for (const turn of turns.toReversed()) {
     const size = Buffer.byteLength(turn.question.content) + Buffer.byteLength(turn.answer.content[0].text);
     if (size > remaining) {
-      if (!history.length) history.push(refMsgIdx && refMsgIdx === turn.answerIndex ? turn.answer : turn.question);
+      if (!history.length) {
+        const direct = refMsgIdx && refMsgIdx === turn.answerIndex ? turn.answer : turn.question;
+        history.push(direct);
+        remaining -= Buffer.byteLength(direct.role === "user" ? direct.content : direct.content[0].text);
+      }
       break;
     }
     history.unshift(turn.question, turn.answer);
     remaining -= size;
   }
+  if (summary && Buffer.byteLength(summary) <= remaining) {
+    history.unshift({ role: "user", content: summary, timestamp: 0 });
+  }
   return history;
 }
 
 // 去掉常见问法再取汉字双字组或完整英文单词，避免只因“怎么设置”相同就串话。
-function terms(text: string) {
+export function terms(text: string) {
   const result = new Set<string>();
   const normalized = text.normalize("NFKC").toLowerCase()
     .replace(/请问|怎么|如何|什么|设置|觉得|一下|这个|那个|多少|可以|应该|继续|还是|之前|解释/gu, " ");
