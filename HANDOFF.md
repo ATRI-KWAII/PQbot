@@ -45,7 +45,7 @@
 
 ## 尚未实施
 
-没有连接真实 QQ、DeepSeek 或运维目标。身份绑定、模型聊天、并发调度和成员记忆仅受控验证。运维仅完成可丢弃环境验收，面板仅在本机回环验证，没有部署、DNS 或证书变更。上线所需的账号能力、视觉模型、授权及第三方处理条件仍需核实。实际域名和部署资料由部署者私下维护。
+真实 QQ、DeepSeek 和运维目标待联调。身份绑定、模型聊天、并发调度和成员记忆已通过受控验证。面板已在隔离 Linux 环境验证 HTTPS 代理与版本回滚。正式站点、生产 DNS 和正式证书由部署者另行配置。上线所需的账号能力、视觉模型、授权及第三方处理条件仍需核实。实际域名和部署资料由部署者私下维护。
 
 ## 复验 #5
 
@@ -135,14 +135,13 @@
 - 本机 Chrome 设置 `PANEL_BROWSER` 后运行 `npm run panel:browser`。匿名页面无状态，匿名接口 401，写入 403。错误密钥被拒，正确登录后刷新可见三种合成状态，退出重放旧 Cookie 仍被拒。
 - 真实 QQ 未连接。真实 DeepSeek 未调用。服务器仅本机回环，未部署，HTTPS 反向代理待后续验证。浏览器已通过本机 Chrome 验证。
 
-
 ## 复验 #16
 
 [#16 检查回复](https://github.com/ATRI-KWAII/PQbot/issues/16)接入原有独立登录面板、QQ 收发路径和 Pi 原生循环。[面板使用说明](README.zh-CN.md#检查回复)包含同进程运行方式、群别名、时间筛选和 Token 可用性语义。
 
 - Node.js 24.10.0、npm 11.6.1 下运行 `npm ci --ignore-scripts`、`npm run check`。本机腾讯 SDK 网关与 DeepSeek 模拟端点复验群引用、跳过、已报告和缺失的 Token。合成测试核对实际模型输入及摘要和成员记忆标记、并发等待和释放。
 - 设置 `PANEL_BROWSER` 指向本机 Chrome，运行 `npm run panel:browser`。覆盖两个群和一个私聊交错回放、按群和 UTC 时间定位、工具状态、匿名及过期拒绝、旧 Cookie 撤销和脱敏。
-- 真实 QQ 未连接。真实 DeepSeek 未调用。服务器仅本机回环，未部署或验证公网 HTTPS。浏览器已在本机 Chrome 验收。#18 部署和回滚、#19 综合验收仍待各自交付。
+- 真实 QQ 未连接。真实 DeepSeek 未调用。浏览器已在本机 Chrome 验收。部署验收见 #18。
 
 ## 复验 #17
 
@@ -151,3 +150,12 @@
 - 干净检出运行 `npm ci --ignore-scripts`、`npm run check`。设置 `PANEL_BROWSER` 指向本机 Chrome 后运行 `npm run panel:browser`。
 - 浏览器验收使用本地 HTTP 和 WebSocket 网关、腾讯 SDK、Pi 原生循环、DeepSeek 本地模拟端点和临时 SQLite。编辑人格后检查两群下一次请求，暂停一群后检查另一群照常回复。更正和删除后检查下一轮、旧引用、重启及重投。覆盖无效输入、未授权群、跨站请求、匿名写入和人格提权文本。
 - 真实 QQ 未连接。真实 DeepSeek 未调用。服务器仅本机回环，未部署或验证 HTTPS 反向代理。浏览器使用本机 Chrome 验收。
+
+## 复验 #18
+
+[#18 独立部署与回滚](https://github.com/ATRI-KWAII/PQbot/issues/18) 的 [Linux 运维手册](docs/deploy.md) 包含 systemd 最小权限服务、私有配置、状态目录和 Nginx HTTPS 虚拟主机模板。面板仍监听回环。设置 PANEL_PUBLIC_ORIGIN 后按该来源核对 Host 和登录 Origin，并设置 Secure Cookie。
+
+- Windows 与 Ubuntu 26.04.1 LTS（WSL2）上用 Node.js 24.10.0、npm 11.6.1 执行 `npm run check`，均通过类型检查和 109 项测试。
+- 服务器演练使用真实 systemd、Nginx 1.28.3、腾讯 SDK 和仅回环的 Linux 网络命名空间。复验命令为 `sudo unshare --net -- bash deploy/rehearse.sh`。两个 .test 域名使用临时证书，由 curl 校验 HTTPS。检查匿名接口、跨来源 POST、错误密钥、Secure 会话及退出撤销。QQ 在线、离线、恢复过程复用面板会话，重启后 SDK 重新握手且旧 Cookie 失效。
+- 故障版本使面板返回 502，切回正常版本后重新登录并恢复在线。从停服备份恢复私有配置、面板密钥和合成 SQLite 数据，数据库完整性及记录通过核对。同机 HTTPS 测试站点在重启、回滚和恢复期间的持续探测均成功。演练退出清理临时进程、单元、账号及文件。
+- 浏览器使用本机 Chrome 执行 `npm run panel:browser`，登录、状态、退出、回复检查和管理设置共三项回归通过。HTTPS 代理链路由 curl 验证，匿名请求访问回复记录返回 401、写入设置返回 403，登录后可读取记录并保存设置。真实 QQ、真实 DeepSeek、正式服务器、生产 DNS 和正式证书待真实环境联调。

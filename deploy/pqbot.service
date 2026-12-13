@@ -1,0 +1,27 @@
+[Unit]
+Description=PQbot and its management panel
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+User=pqbot
+Group=pqbot
+StateDirectory=pqbot
+StateDirectoryMode=0700
+WorkingDirectory=/var/lib/pqbot
+EnvironmentFile=/etc/pqbot/pqbot.env
+ExecStart=/usr/bin/node --experimental-strip-types /opt/pqbot/current/src/panel.ts --with-qq
+Restart=on-failure
+RestartSec=3s
+TimeoutStopSec=15s
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+CapabilityBoundingSet=
+
+[Install]
+WantedBy=multi-user.target

@@ -12,11 +12,16 @@ const randomKey = () => randomBytes(32).toString("hex");
 const keyFile = "credentials/panel.key";
 
 export async function listenPanel(key: string, status: () => Status, port = 8787, {
-  inspection = createInspection(), now = Date.now, management,
-}: { inspection?: InspectionStore; now?: () => number; management?: PanelManagement } = {}) {
+  inspection = createInspection(), now = Date.now, management, publicOrigin,
+}: { inspection?: InspectionStore; now?: () => number; management?: PanelManagement; publicOrigin?: string } = {}) {
   if (!/^[a-f0-9]{64}$/.test(key)) throw new Error("Invalid panel key");
+  const publicUrl = publicOrigin === undefined ? undefined : new URL(publicOrigin);
+  if (publicUrl && (publicUrl.protocol !== "https:" || publicUrl.origin !== publicOrigin)) {
+    throw new Error("Invalid panel HTTPS origin");
+  }
   const sessions = new Map<string, number>();
   let origin: string;
+  let host: string;
   const server = createServer(async (req, res) => {
     const reply = (code: number, body = "", type = "text/html") => {
       res.writeHead(code, { "Content-Type": type + "; charset=utf-8" });
@@ -30,7 +35,7 @@ export async function listenPanel(key: string, status: () => Status, port = 8787
     res.setHeader("Content-Security-Policy", "default-src 'none'; connect-src 'self'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'");
     res.setHeader("X-Content-Type-Options", "nosniff");
     res.setHeader("Referrer-Policy", "same-origin");
-    if ("http://" + req.headers.host !== origin) return reply(403);
+    if (req.headers.host !== host) return reply(403);
 
     const id = req.headers.cookie?.match(/(?:^|;\s*)pq_session=([a-f0-9]{64})(?:;|$)/)?.[1];
     const time = now();
@@ -67,7 +72,7 @@ export async function listenPanel(key: string, status: () => Status, port = 8787
     }
     if (req.method !== "POST" || req.headers.origin !== origin) return reply(403);
     const cookie = (token: string, seconds: number) => res.setHeader("Set-Cookie",
-      `pq_session=${token}; Path=/; Max-Age=${seconds}; HttpOnly; SameSite=Strict`);
+      `pq_session=${token}; Path=/; Max-Age=${seconds}; HttpOnly; SameSite=Strict${publicUrl ? "; Secure" : ""}`);
     if (req.url === "/logout" && active) {
       sessions.delete(id);
       cookie("", 0);
@@ -112,7 +117,8 @@ export async function listenPanel(key: string, status: () => Status, port = 8787
   await once(server, "listening");
   const address = server.address();
   if (!address || typeof address === "string") throw new Error("Missing panel address");
-  origin = "http://127.0.0.1:" + address.port;
+  host = publicUrl?.host ?? "127.0.0.1:" + address.port;
+  origin = publicUrl?.origin ?? "http://" + host;
   return { server, origin };
 }
 
@@ -129,17 +135,32 @@ if (import.meta.main) {
       const enabled = mode === "--with-qq" && process.env.QQBOT_APP_ID?.trim() && process.env.QQBOT_APP_SECRET?.trim();
       const inspection = createInspection();
       const management = openPanelManagement(process.env);
-      const { origin } = await listenPanel(readFileSync(keyFile, "utf8"),
-        () => !enabled ? "unconfigured" : connected() ? "online" : "offline", 8787, { inspection, management });
-      console.log("管理面板 " + origin);
+      const { server } = await listenPanel(readFileSync(keyFile, "utf8"),
+        () => !enabled ? "unconfigured" : connected() ? "online" : "offline",
+        8787, { inspection, management, publicOrigin: process.env.PANEL_PUBLIC_ORIGIN });
+      const shutdown = new AbortController();
+      const stop = () => {
+        shutdown.abort();
+        server.close();
+        server.closeAllConnections();
+      };
+      process.once("SIGTERM", stop);
+      process.once("SIGINT", stop);
+      console.log("管理面板监听 127.0.0.1:8787");
       if (enabled) {
-        const { runQQ } = await import("./qq.ts");
-        await runQQ(process.env, console.error, undefined, undefined, undefined, read => { connected = read; }, inspection, management);
+        try {
+          const { runQQ } = await import("./qq.ts");
+          await runQQ(process.env, console.error, shutdown.signal, undefined, undefined,
+            read => { connected = read; }, inspection, management);
+        } catch (error) {
+          stop();
+          throw error;
+        }
       }
     }
   } catch {
     console.error(mode === "--init" ? "无法初始化，请检查目录权限或已有密钥。" :
-      "无法启动，请检查参数、管理密钥和本地端口。");
+      "无法启动，请检查参数、管理密钥、本地端口和 PANEL_PUBLIC_ORIGIN。");
     process.exitCode = 1;
   }
 }

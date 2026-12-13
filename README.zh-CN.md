@@ -32,7 +32,7 @@ npm run panel
 
 - 默认只监听 IPv4 回环，不连接 QQ，登录后显示“未配置”。单独运行的 `npm run qq` 不会向此面板同步状态。
 - 如需连接已授权的机器人，在配置 QQ 环境变量后使用 `npm run panel -- --with-qq` 同时启动两者，避免重复启动机器人。缺少应用 ID 或密钥显示“未配置”。SDK 已连接显示“在线”，连接中、连接失败或断开显示“离线”。点击“刷新状态”重新读取。面板身份独立于 QQ Owner。
-- 仅供本机使用，使用可信的本机环境和浏览器，避免同一回环主机上的不受信任服务收到 Cookie。暂不支持公网代理。
+- 默认本机模式适用于可信的本机环境。需要独立 HTTPS 子域名时，按 [Linux 部署与回滚](docs/deploy.md) 配置回环服务、HTTPS 来源和反向代理。
 - 浏览器复验可将环境变量 `PANEL_BROWSER` 设为本机 Chrome 可执行文件的完整路径，或执行 `npx playwright-core install chromium` 安装匹配版本。运行 `npm run panel:browser`，测试使用随机端口、临时身份、合成 QQ 事件和本地模型端点。
 
 ### 检查回复
