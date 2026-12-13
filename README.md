@@ -31,6 +31,12 @@ The [six synthetic events](examples/replay.jsonl) produce three simulated replie
 
 Copy the sample to `demo.local.jsonl` and run `npm run replay -- demo.local.jsonl`, or pipe UTF-8 JSONL into `npm run replay -- -`. Use invented IDs only, since the output includes them. Set `mentionsBot` to a boolean for groups and put just the command in `text`. Blank lines are skipped. Malformed records leave later lines unaffected. Deduplication lasts one run and is scoped to the application, scene and private user or group. Replay uses no network, model or credentials.
 
+## Verify owner binding offline
+
+Run `npm run replay -- examples/identity.jsonl examples/owner.json`. The second path supplies one trusted binding with string fields `appId` and `userId`. Only an exact private match gets Owner. The file is read on each check. Replace it to rebind or remove it to revoke access. Missing or invalid configuration grants no privileges.
+
+The three `/whoami` replies show Owner, Social and Social. Only the owner's `/probe` increments the in-memory counter. Use synthetic data only. Replay inputs are unauthenticated and must never control real tools.
+
 ## How a conversation should work
 
 A question about a thread pool lands between lunch plans and an earlier reply. PQbot uses the sender, mentions and reply chain to pick the right context. It may stay silent. Useful interrupted discussions can be summarized, and unrelated chatter expires.

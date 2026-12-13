@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { createAccess } from "./owner.ts";
 import { createHelpHandler } from "./help.ts";
 
 function readInput(): string {
@@ -12,7 +13,18 @@ function readInput(): string {
 }
 
 let line = 0;
-const handle = createHelpHandler(sent => console.log(JSON.stringify({ line, sent })));
+const bindingPath = process.argv[3];
+let probes = 0;
+const handle = createHelpHandler(
+  (sent, redact) => {
+    const output = bindingPath || redact
+      ? { target: { scene: sent.target.scene }, text: sent.text }
+      : sent;
+    console.log(JSON.stringify({ line, sent: output }));
+  },
+  createAccess(bindingPath),
+  () => console.log(JSON.stringify({ line, probes: ++probes })),
+);
 for (const row of readInput().split(/\r?\n/)) {
   line++;
   const json = row.trim();

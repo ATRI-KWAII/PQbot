@@ -1,0 +1,5 @@
+{"appId":"demo","scene":"private","userId":"user-a","messageId":"1","text":"/whoami"}
+{"appId":"demo","scene":"private","userId":"user-b","messageId":"1","text":"/whoami"}
+{"appId":"demo","scene":"group","groupId":"group-a","memberId":"user-a","mentionsBot":true,"messageId":"1","text":"/whoami"}
+{"appId":"demo","scene":"private","userId":"user-b","messageId":"2","text":"/probe"}
+{"appId":"demo","scene":"private","userId":"user-a","messageId":"2","text":"/probe"}

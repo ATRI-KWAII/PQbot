@@ -40,8 +40,20 @@ npm run replay
 
 - 输入为 UTF-8 JSONL，每行一个合成事件，空行跳过。损坏的 JSON 记为 `invalid-json`，字段无效记为 `invalid-event`，均继续处理下一行。
 - 每条事件都需要非空字符串 `appId`、`messageId` 和 `text`。`scene` 为 `private` 时提供 `userId`，为 `group` 时提供 `groupId`、`memberId` 和布尔值 `mentionsBot`。身份标识使用非空字符串，两种场景的身份字段不能混用。
-- `text` 只写正文，真实提及由合成字段 `mentionsBot` 模拟。私聊或明确 @ 机器人的群消息去除首尾空白后，只有完整的 `/help` 触发回复，其他正文记为 `not-help`。
+- `text` 只写正文，真实提及由合成字段 `mentionsBot` 模拟。私聊或明确 @ 机器人的群消息去除首尾空白后，完整的 `/help`、`/whoami` 和回放专用的 `/probe` 触发回复，其他正文记为 `not-help`。
 - 每次回放独立去重。同一应用、同一场景、同一私聊用户或群内，相同消息 ID 只处理一次。无效事件不占用消息 ID。
+
+## 离线验证唯一主人
+
+```sh
+npm run replay -- examples/identity.jsonl examples/owner.json
+```
+
+第二个路径由启动者指定，指向单个 UTF-8 JSON 对象，格式见[合成绑定](examples/owner.json)。部署者在受信环境把文件放在仅管理员可写的目录（如已忽略的 `credentials/owner.json`），将 AppID 和私聊 user_openid 分别写入 `appId` 和 `userId`。使用字符串，保留大小写。换绑时原子替换整个文件，删除文件撤销绑定。每次查询和执行都重新读取，未指定、缺失或无效时一律按 Social 处理。
+
+样本前三行用 `/whoami` 查询权限，依次得到 Owner、Social、Social。最后两行发送相同的 `/probe`，普通私聊被拒绝，主人私聊令进程内计数增加一次，输出一条 `probes` 记录。身份查询、测试动作和指定绑定文件的回放输出隐藏原始标识。
+
+回放只用合成数据和合成绑定。输入者可以随意填写事件，不能用它认证真实用户或连接运维工具。线上身份必须来自经腾讯 SDK 验证的事件。
 
 ## 计划中的交互
 

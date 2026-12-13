@@ -1,6 +1,4 @@
-type Target =
-  | { appId: string; scene: "private"; userId: string }
-  | { appId: string; scene: "group"; groupId: string };
+import { createAccess, type Target } from "./owner.ts";
 
 type Reply = { target: Target; replyTo: string; text: string };
 
@@ -27,7 +25,11 @@ function parseMessage(event: unknown) {
   }
 }
 
-export function createHelpHandler(send: (reply: Reply) => void) {
+export function createHelpHandler(
+  send: (reply: Reply, redact?: boolean) => void,
+  access = createAccess(),
+  probe?: () => void,
+) {
   const seen = new Set<string>();
 
   return function handle(event: unknown) {
@@ -41,7 +43,17 @@ export function createHelpHandler(send: (reply: Reply) => void) {
     seen.add(key);
 
     if (!addressed) return "not-mentioned";
-    if (text.trim() !== "/help") return "not-help";
+    const command = text.trim();
+    if (command === "/whoami") {
+      send({ target, replyTo: messageId, text: access.identity(target) }, true);
+      return;
+    }
+    if (command === "/probe" && probe) {
+      const allowed = access.runProbe(target, probe);
+      send({ target, replyTo: messageId, text: allowed ? "测试动作已执行" : "拒绝执行" }, true);
+      return;
+    }
+    if (command !== "/help") return "not-help";
     send({ target, replyTo: messageId, text: "PQbot 帮助：私聊发送 /help，或在群里 @我并发送 /help。" });
   };
 }
