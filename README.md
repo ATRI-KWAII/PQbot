@@ -48,3 +48,4 @@ Both modes reuse Pi's Agent Loop. Tool authority, conversations and memories sta
 The [parent issue](https://github.com/ATRI-KWAII/PQbot/issues/1) tracks the first release. Check live blockers and assignments before starting.
 
 PQbot is an independent community project. Source and synthetic examples are public. Keep your credentials, chat data and private workspace local.
+`npm run qq` 启动腾讯 SDK 测试机器人。配置、权限和验证步骤见 [#3 验收说明](HANDOFF.md#3-腾讯-sdk-验收)。
