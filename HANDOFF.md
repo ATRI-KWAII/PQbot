@@ -18,6 +18,17 @@
 - `npm run replay` 读取 [6 条合成事件](examples/replay.jsonl)，第 1、2、6 行依次向模拟私聊、群、另一私聊回包。第 3 至 5 行依次显示未提及、重复、无效事件。自定义输入见[回放说明](README.zh-CN.md#离线回放-qq-对话)。
 - 真实 QQ 未连接。DeepSeek 未调用。服务器未部署或验证。浏览器未验证。
 
+## 复验 #3
+
+[#3 腾讯 SDK](https://github.com/ATRI-KWAII/PQbot/issues/3) 使用 [SDK 入口](src/qq.ts) 和 [模拟网关测试](tests/qq.test.ts)。合并 #4 后执行 `npm ci --ignore-scripts` 和 `npm run check`，类型检查及 12 项测试通过。单独运行 `node --experimental-strip-types --test tests/qq.test.ts` 可复验本地 HTTP 与 WebSocket 网关。真实 SDK 先收到 401，再成功连接、断线重连并收到重投。预期私聊一次、群 @ 一次、授权群全量中的新提及一次。检查目标路径、原消息 ID、正文及次数。未启用模型或运维工具。
+
+### 真实 QQ 测试步骤（本次未执行）
+
+1. 准备测试机器人、测试私聊和测试群，在平台确认收发权限。用本机私密环境注入 `QQBOT_APP_ID` 和 `QQBOT_APP_SECRET`。只有已获全量授权的测试群才将群 OpenID 加入 `QQBOT_FULL_GROUPS`，多个用英文逗号分隔。留空时丢弃全量事件，独立的群 @ 事件仍可响应。
+2. 执行 `npm run qq`，等待“QQ 已连接”。私聊发送 /help、在群内用客户端真正 @ 机器人并发送 /help，各核对原会话仅一条帮助。全量群另验普通 /help 沉默、明确提及只答一次。引用、附件、普通聊天均应沉默。
+3. 短暂断网再恢复，保持进程运行。确认旧请求未重复回复，新请求仍可收到回复。按 Ctrl+C 结束。仅记录脱敏结论，不提交配置或聊天。
+4. 幂等记录保存在本进程内，随有效请求增长，重启即清空。发送失败不自动补发。本次真实 QQ、DeepSeek、服务器和浏览器均未验证。
+
 ## 复验 #4
 
 [#4 身份绑定](https://github.com/ATRI-KWAII/PQbot/issues/4) 已随提交 `0b9aeee` 合入 `main`。运行 `npm run check`，类型检查和 10 项测试通过。运行 `npm run replay -- examples/identity.jsonl examples/owner.json`，前三条分别为 Owner、Social、Social，后两条只有主人私聊产生一次计数。测试覆盖重启、换绑、伪造来源和执行时撤权。配置见[身份说明](README.zh-CN.md#离线验证唯一主人)。
@@ -28,7 +39,7 @@
 
 先核对 `git status -sb`、`git remote -v` 及 [GitHub Issues](https://github.com/ATRI-KWAII/PQbot/issues)。遵循 [AGENTS.md](AGENTS.md)。不把公开规格中的目标写成现有功能。
 
-1. [#2](https://github.com/ATRI-KWAII/PQbot/issues/2) 已合入并关闭。接入 [#3 腾讯 SDK](https://github.com/ATRI-KWAII/PQbot/issues/3) 时只从可信事件提取身份和提及，另验断线重投。回放文件和 `/probe` 只能用于离线测试。
+1. [#2](https://github.com/ATRI-KWAII/PQbot/issues/2) 已合入并关闭。腾讯 SDK 入口只响应明确的 `/help`，尚待真实账号联调。身份查询和 `/probe` 目前仅用于离线回放。
 2. [#15 登录管理面板](https://github.com/ATRI-KWAII/PQbot/issues/15)可以同时开始，通过浏览器验证独立登录和匿名拒绝。
 3. 后续优先验证交流对象识别、上下文压缩和遗忘。每个 Issue 的原生阻塞项关闭后再接手相应功能。
 

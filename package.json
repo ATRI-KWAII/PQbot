@@ -14,7 +14,8 @@
   },
   "scripts": {
     "replay": "node --experimental-strip-types src/replay.ts",
-    "check": "tsc --noEmit && node --experimental-strip-types --test tests/*.test.ts"
+    "check": "tsc --noEmit && node --experimental-strip-types --test tests/*.test.ts",
+    "qq": "node --experimental-strip-types src/qq.ts"
   },
   "dependencies": {
     "@earendil-works/pi-agent-core": "1.10.0",
@@ -23,6 +24,8 @@
   },
   "devDependencies": {
     "@types/node": "^24.0.0",
-    "typescript": "~7.0.2"
+    "@types/ws": "^8.18.2",
+    "typescript": "~7.0.2",
+    "ws": "^8.23.2"
   }
 }

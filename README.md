@@ -6,7 +6,7 @@
 
 ## Project status
 
-You can replay synthetic QQ messages offline. Tests also check that the Tencent Node.js SDK loads and the Pi Agent Loop can complete a turn with an in-memory model. Live QQ, DeepSeek, server tools and the dashboard are planned work. **There is no production bot to run yet.**
+You can replay synthetic QQ messages offline. Tests run the Tencent Node.js SDK against a local gateway and the Pi Agent Loop with an in-memory model. Live QQ delivery still needs verification. DeepSeek, server tools and the dashboard are planned work. **There is no production bot to run yet.**
 
 ## Verify the foundation
 
@@ -30,6 +30,10 @@ npm run replay
 The [six synthetic events](examples/replay.jsonl) produce three simulated replies. Lines 1 and 2 send `/help` to the bot in a private chat and a group mention. Both use message ID `m1` and get separate replies. Lines 3–5 show why the bot skips an ordinary group message, a duplicate and an invalid event. Line 6 gets a reply in another private chat. Each output record includes the input line number and either `sent` (target, original message ID and text) or `silent` (reason).
 
 Copy the sample to `demo.local.jsonl` and run `npm run replay -- demo.local.jsonl`, or pipe UTF-8 JSONL into `npm run replay -- -`. Use invented IDs only, since the output includes them. Set `mentionsBot` to a boolean for groups and put just the command in `text`. Blank lines are skipped. Malformed records leave later lines unaffected. Deduplication lasts one run and is scoped to the application, scene and private user or group. Replay uses no network, model or credentials.
+
+## Test QQ delivery
+
+Set `QQBOT_APP_ID` and `QQBOT_APP_SECRET` privately and run `npm run qq` with a test bot. Send `/help` in a private chat or explicitly mention the bot with `/help` in a group. To process full group events, list only authorized group OpenIDs in `QQBOT_FULL_GROUPS`, separated by commas. Leave it unset to ignore full group events. See the [verification steps](HANDOFF.md#复验-3).
 
 ## Verify owner binding offline
 
