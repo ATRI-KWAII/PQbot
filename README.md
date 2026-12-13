@@ -47,6 +47,14 @@ Run `npm run replay -- examples/identity.jsonl examples/owner.json`. The second 
 
 The three `/whoami` replies show Owner, Social and Social. Only the owner's `/probe` increments the in-memory counter. Use synthetic data only. Replay inputs are unauthenticated and must never control real tools.
 
+## Optional member memory
+
+Run `npm run replay:memory` for a [synthetic demonstration](examples/memory.ts) of scoped recall across restarts, correction, deletion and redelivery. It uses a temporary SQLite file and an in-memory model.
+
+With DeepSeek chat configured, set `QQBOT_MEMORY_DB` to a private SQLite file in an existing restricted directory. In groups, allow both `QQBOT_CHAT_GROUPS` and `QQBOT_MEMORY_GROUPS`. Use `/memory on` for lasting preferences and `/agree` separately for model processing. Group replies, including `/memory show`, are visible to the group.
+
+For example, send `/ask 我喜欢用 Java 举例。` and then `/ask 举例说明栈`. PQbot recognizes explicit first-person preferences for example languages, reply languages, answer length and drinks. Use `/memory` for supported values, `/memory set 示例语言 Python` to correct an entry, `/memory off` to suspend recall and writes, or `/memory delete` to erase your entries in that scope and disable memory. `/stop` only withdraws chat consent and clears short-term history. See the [commands and offline checks](README.zh-CN.md#成员记忆).
+
 ## How a conversation should work
 
 Future work includes deciding when to participate in authorized group discussions and summarizing useful interrupted topics.

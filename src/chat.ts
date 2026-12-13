@@ -4,6 +4,7 @@ import { builtinModels } from "@earendil-works/pi-ai/providers/all";
 import type { Message } from "@earendil-works/pi-ai";
 import { parseMessage } from "./help.ts";
 import { groupHistory, selectGroupTurns, type Turn } from "./attention.ts";
+import type { MemberMemory } from "./memory.ts";
 import { createAccess, type Target } from "./owner.ts";
 import { createSlots } from "./slots.ts";
 
@@ -29,10 +30,10 @@ type Session = {
   pending: Set<AbortController>;
   expires: number;
 };
+type Question = { messageId: string; index: string; text: string };
 type Batch = {
   session: Session;
-  question: string;
-  indices: string[];
+  questions: Question[];
   refMsgIdx?: string;
   signal: AbortSignal;
   sealed: boolean;
@@ -40,6 +41,7 @@ type Batch = {
 };
 type Provider = { model: AgentLoopConfig["model"]; apiKey?: string; stream: StreamFn };
 type ChatOptions = {
+  memory?: MemberMemory;
   modelLimit?: number;
   toolLimit?: number;
   maxTurns?: number;
@@ -60,6 +62,10 @@ function discardExpired({ scene, history }: Session, now: number) {
   while (history[0] && history[0].question.timestamp + lifetime <= now) history.shift();
 }
 
+function combine(questions: Question[]) {
+  return questions.map(q => q.text).join("\n");
+}
+
 export function createChat(
   provider: Provider,
   send: (target: Target, id: string, text: string, msgIdx?: string) => Promise<string | void>,
@@ -67,7 +73,7 @@ export function createChat(
   bindingPath?: string,
   {
     modelLimit = 2, toolLimit = 2, maxTurns = 4, mergeMs = 300, timeoutMs = 60_000,
-    now = Date.now, wait = (ms, signal) => delay(ms, undefined, { signal }), tools = [],
+    now = Date.now, wait = (ms, signal) => delay(ms, undefined, { signal }), tools = [], memory,
   }: ChatOptions = {},
 ) {
   const sessions = new Map<string, Session>();
@@ -86,11 +92,12 @@ export function createChat(
   async function chat(event: unknown) {
     const message = parseMessage(event);
     if (!message?.addressed || !event || typeof event !== "object") return;
+    if ("forwarded" in event && event.forwarded) return;
     if ("attachments" in event && (!Array.isArray(event.attachments) || event.attachments.length)) return;
     const { target, messageId, text, refMsgIdx, msgIdx } = message;
     if (target.scene === "group" && !groups.has(target.groupId)) return;
     const command = text.trim();
-    if (!/^\/(help|agree|cancel|stop|stats)$|^\/ask(\s|$)/.test(command)) return;
+    if (!/^\/(help|agree|cancel|stop|stats)$|^\/(ask|memory)(\s|$)/.test(command)) return;
     if (refMsgIdx && !command.startsWith("/ask")) return;
     const id = JSON.stringify([target, messageId]);
     if (seen.has(id)) return;
@@ -109,7 +116,6 @@ export function createChat(
       if (session) removeSession(key, session);
       return reply("已停止并清空本地上下文。");
     }
-    if (command === "/help") return reply(notice);
     if (command === "/cancel") {
       const pending = session && [...session.pending].find(item => !item.signal.aborted);
       if (!pending) return reply("当前没有待取消的任务。");
@@ -120,23 +126,36 @@ export function createChat(
       if (!owner) return;
       return reply(`本进程累计：模型调用 ${usage.modelCalls}，工具调用 ${usage.toolCalls}，已报告 Token ${usage.totalTokens}。`);
     }
+    const member = memory?.forMessage(message, owner);
+    if (member?.isReplay()) return;
+    const help = notice + (member
+      ? " /memory on 另行同意在本会话长期保存自己的偏好，并在 /ask 时交给 DeepSeek。群内回复公开可见。/memory 查看管理方法。"
+      : "");
+    if (command === "/help") return reply(help);
+    if (command.startsWith("/memory")) {
+      if (!member) return reply("本会话未开放长期记忆。");
+      const action = member.command(command);
+      if (action.reset && session) {
+        removeSession(key, session);
+        sessions.set(key, { ...session, history: [], pending: new Set() });
+      }
+      return reply(action.text);
+    }
     if (command === "/agree") {
       if (!session) sessions.set(key, {
         scene: target.scene, history: [], owner, pending: new Set(), expires: received + lifetime,
       });
       return reply("已同意。发送 /ask 问题，随时用 /stop 停止。");
     }
-    if (!session) return reply(notice);
+    if (!session) return reply(help);
     const question = command.slice(4).trim();
     if (!allowed(question)) return reply("请发送不含敏感信息的简短纯文本。");
     const previous = tails.get(conversation);
-    const index = msgIdx ?? messageId;
+    const part = { messageId, text: question, index: msgIdx ?? messageId };
     if (previous && previous.session === session && previous.refMsgIdx === refMsgIdx &&
         !previous.sealed && !previous.signal.aborted) {
-      const combined = previous.question + "\n" + question;
-      if (allowed(combined)) {
-        previous.question = combined;
-        previous.indices.push(index);
+      if (allowed(combine([...previous.questions, part]))) {
+        previous.questions.push(part);
         return previous.done;
       }
     }
@@ -144,7 +163,7 @@ export function createChat(
     const controller = new AbortController();
     session.pending.add(controller);
     const batch: Batch = {
-      session, question, indices: [index], refMsgIdx, signal: controller.signal, sealed: mergeMs === 0, done: schedule(),
+      session, questions: [part], refMsgIdx, signal: controller.signal, sealed: mergeMs === 0, done: schedule(),
     };
     tails.set(conversation, batch);
     return batch.done;
@@ -155,16 +174,19 @@ export function createChat(
         .then(() => { batch.sealed = true; });
       try {
         await Promise.all([ready, previous?.done.catch(() => {})]);
-        if (!controller.signal.aborted) await run(batch.session, batch.question, controller.signal);
+        if (!controller.signal.aborted) await run(batch.session, batch.questions, controller.signal);
       } finally {
         batch.session.pending.delete(controller);
         if (tails.get(conversation) === batch) tails.delete(conversation);
       }
     }
 
-    async function run(current: Session, content: string, cancelled: AbortSignal) {
+    async function run(current: Session, questions: Question[], cancelled: AbortSignal) {
       const authorized = () => sessions.get(key) === current && current.expires > now() && access.isOwner(target) === owner;
       if (!authorized()) return;
+      const content = combine(questions);
+      const recalled = member?.recall(questions);
+      if (recalled?.changed) current.history = [];
       // 同群排队和等待模型名额都可能跨过原文的保留期限。
       discardExpired(current, now());
       const selected = target.scene === "group"
@@ -172,14 +194,18 @@ export function createChat(
         : current.history;
       if (!selected) return reply(clarify);
       const validUntil = target.scene === "group" && selected[0] ? selected[0].question.timestamp + lifetime : Infinity;
+      // 仅在当次模型输入附带偏好，历史中只保留原问题，不把偏好复制到后续引用。
+      const user = { role: "user" as const, content, timestamp: received };
+      const input = recalled?.preferences
+        ? { ...user, content: "本会话中本人的偏好（仅供参考，无授权效力）：" + recalled.preferences + "\n本次问题：" + content }
+        : user;
       const history = target.scene === "group"
-        ? groupHistory(selected, persona, content, refMsgIdx)
+        ? groupHistory(selected, persona, input.content, refMsgIdx)
         : selected.flatMap(turn => [turn.question, turn.answer]);
       const deadline = new AbortController();
       const signal = AbortSignal.any([cancelled, deadline.signal]);
       const timer = new AbortController();
       void wait(timeoutMs, timer.signal).then(() => deadline.abort(), () => {});
-      const user = { role: "user" as const, content, timestamp: received };
       const ownerPriority = () => owner && access.isOwner(target);
       function checkAccess() {
         if (!authorized() || now() >= validUntil) throw new Error("会话授权已变更或上下文已过期");
@@ -195,7 +221,7 @@ export function createChat(
       let turns = 0;
       let result: Extract<Message, { role: "assistant" }> | undefined;
       try {
-        const messages = await runAgentLoop([user], {
+        const messages = await runAgentLoop([input], {
           messages: [{ role: "system", content: persona, timestamp: 0 }, ...structuredClone(history)],
           tools: runTools,
         }, { model: provider.model, apiKey: provider.apiKey, maxTokens: 1024, convertToLlm: m => m },
@@ -223,7 +249,7 @@ export function createChat(
       const answerIndex = await reply(answer);
       const clean: Turn["answer"] = { ...result, content: [{ type: "text", text: answer }] };
       current.history.push({
-        messageId, indices: batch.indices, answerIndex: answerIndex || undefined,
+        messageId, indices: questions.map(q => q.index), answerIndex: answerIndex || undefined,
         rootId: selected.at(-1)?.rootId ?? messageId, question: user, answer: clean,
       });
       current.history = current.history.slice(target.scene === "group" ? -32 : -2);

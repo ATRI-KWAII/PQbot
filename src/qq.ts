@@ -1,6 +1,11 @@
 import { createChat, deepSeek } from "./chat.ts";
 import { QQBot, type QQBotInboundMessage } from "@tencent-connect/qqbot-nodejs";
 import { createHelpHandler } from "./help.ts";
+import type { MemberMemory } from "./memory.ts";
+
+function groupList(value?: string) {
+  return new Set(value?.split(",").map(s => s.trim()).filter(Boolean));
+}
 
 function toEvent(appId: string, msg: QQBotInboundMessage, groups: Set<string>) {
   if (typeof msg.content !== "string" || msg.author.isBot) return;
@@ -42,7 +47,19 @@ export async function runQQ(
     if (!appSecret) log("缺少 QQBOT_APP_SECRET");
     return false;
   }
-  const groups = new Set(env.QQBOT_FULL_GROUPS?.split(",").map(s => s.trim()).filter(Boolean));
+  const groups = groupList(env.QQBOT_FULL_GROUPS);
+  const key = env.DEEPSEEK_API_KEY?.trim();
+  const path = env.QQBOT_MEMORY_DB?.trim();
+  let memory: MemberMemory | undefined;
+  if ((provider || key) && path) {
+    try {
+      const { openMemberMemory } = await import("./memory.ts");
+      memory = openMemberMemory(path, groupList(env.QQBOT_MEMORY_GROUPS));
+    } catch {
+      log("无法打开成员记忆库，请检查 QQBOT_MEMORY_DB 和目录权限。");
+      return false;
+    }
+  }
   try {
     const bot = new QQBot({ appId, appSecret, ...endpoints, intents: 1 << 25 });
     const send: Parameters<typeof createChat>[1] = async (target, replyTo, text, msgIdx) => {
@@ -60,10 +77,9 @@ export async function runQQ(
     const handle = createHelpHandler(({target, replyTo, text}) => {
       void send(target, replyTo, text).catch(failed);
     });
-    const authorized = new Set(env.QQBOT_CHAT_GROUPS?.split(",").map(s => s.trim()).filter(Boolean));
-    const key = env.DEEPSEEK_API_KEY?.trim();
+    const authorized = groupList(env.QQBOT_CHAT_GROUPS);
     const model = provider ?? (key ? deepSeek(key) : undefined);
-    const chat = model ? createChat(model, send, authorized, env.QQBOT_OWNER_FILE) : undefined;
+    const chat = model ? createChat(model, send, authorized, env.QQBOT_OWNER_FILE, { memory }) : undefined;
     bot.on("ready", () => log("QQ 已连接"));
     bot.on("resumed", () => log("QQ 已恢复"));
     bot.on("error", () => log("QQ 连接异常，请检查网络及认证配置"));
@@ -81,6 +97,8 @@ export async function runQQ(
   } catch {
     log("QQ 认证或连接失败，请检查 QQBOT_APP_ID、QQBOT_APP_SECRET 和网络");
     return false;
+  } finally {
+    memory?.close();
   }
 }
 
