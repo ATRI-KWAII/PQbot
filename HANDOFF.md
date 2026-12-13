@@ -159,3 +159,10 @@
 - 服务器演练使用真实 systemd、Nginx 1.28.3、腾讯 SDK 和仅回环的 Linux 网络命名空间。复验命令为 `sudo unshare --net -- bash deploy/rehearse.sh`。两个 .test 域名使用临时证书，由 curl 校验 HTTPS。检查匿名接口、跨来源 POST、错误密钥、Secure 会话及退出撤销。QQ 在线、离线、恢复过程复用面板会话，重启后 SDK 重新握手且旧 Cookie 失效。
 - 故障版本使面板返回 502，切回正常版本后重新登录并恢复在线。从停服备份恢复私有配置、面板密钥和合成 SQLite 数据，数据库完整性及记录通过核对。同机 HTTPS 测试站点在重启、回滚和恢复期间的持续探测均成功。演练退出清理临时进程、单元、账号及文件。
 - 浏览器使用本机 Chrome 执行 `npm run panel:browser`，登录、状态、退出、回复检查和管理设置共三项回归通过。HTTPS 代理链路由 curl 验证，匿名请求访问回复记录返回 401、写入设置返回 403，登录后可读取记录并保存设置。真实 QQ、真实 DeepSeek、正式服务器、生产 DNS 和正式证书待真实环境联调。
+
+## 复验 #19
+
+[#19 首版综合验收](https://github.com/ATRI-KWAII/PQbot/issues/19) 的[报告与发布前检查表](docs/acceptance.md)逐项对应 #1 的 40 个用户故事。受控验收通过，生产发布仍待真实服务核验。
+
+- Windows、Node.js 24.10.0、npm 11.6.1。干净检出执行 `npm ci --ignore-scripts`、`npm run check`，类型检查和 110 项测试通过。五组回放命令见报告。用 `node --experimental-strip-types --test tests/traffic.test.ts` 复验 400 条交错事件，160 条有效问题均只答一次，无误答和乱序。
+- 浏览器使用本机 Chrome 执行 `npm run panel:browser`，三项通过。服务器沿用 #18 的隔离 Linux 部署和回滚记录。真实 QQ、DeepSeek、生产站点均未验证。下一步按报告联调并复查最终发布包。

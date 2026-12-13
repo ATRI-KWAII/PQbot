@@ -2,7 +2,7 @@
 
 **Pi + QQ Bot**。在群里，它能接上被打断的话题，也知道什么时候该保持沉默。只有绑定的主人私聊它时，它才可以在授权范围内管理服务器。
 
-[English](README.md) · [首版规格](docs/spec.md) · [路线图](docs/roadmap.md) · [架构](docs/architecture.md) · [MIT](LICENSE)
+[English](README.md) · [首版规格](docs/spec.md) · [首版验收与发布前检查表](docs/acceptance.md) · [路线图](docs/roadmap.md) · [架构](docs/architecture.md) · [MIT](LICENSE)
 
 ## 目前能验证什么
 

@@ -2,7 +2,7 @@
 
 **Pi + QQ Bot** · A self-hosted personal agent for QQ. One persona joins group conversations and helps its owner operate a server in a separate private conversation.
 
-[简体中文](README.zh-CN.md) · [First release spec](docs/spec.md) · [Roadmap](docs/roadmap.md) · [Contributing](CONTRIBUTING.md) · [MIT](LICENSE)
+[简体中文](README.zh-CN.md) · [First release spec](docs/spec.md) · [Acceptance report (中文)](docs/acceptance.md) · [Roadmap](docs/roadmap.md) · [Contributing](CONTRIBUTING.md) · [MIT](LICENSE)
 
 ## Project status
 
