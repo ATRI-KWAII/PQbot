@@ -1,3 +1,4 @@
+import { createChat, deepSeek } from "./chat.ts";
 import { QQBot, type QQBotInboundMessage } from "@tencent-connect/qqbot-nodejs";
 import { createHelpHandler } from "./help.ts";
 
@@ -33,21 +34,30 @@ export async function runQQ(
   const groups = new Set(env.QQBOT_FULL_GROUPS?.split(",").map(s => s.trim()).filter(Boolean));
   try {
     const bot = new QQBot({ appId, appSecret, ...endpoints, intents: 1 << 25 });
-    const handle = createHelpHandler(({target, replyTo, text}) => {
+    const send: Parameters<typeof createChat>[1] = async (target, replyTo, text) => {
       const peer = target.scene === "private"
         ? { scope: "c2c" as const, targetId: target.userId }
         : { scope: "group" as const, targetId: target.groupId };
-      void bot.sendText({ ...peer, msgId: replyTo }, text).catch(() => log("回复失败"));
+      await bot.sendText({ ...peer, msgId: replyTo }, text);
+    };
+    const failed = () => log("回复失败");
+    const handle = createHelpHandler(({target, replyTo, text}) => {
+      void send(target, replyTo, text).catch(failed);
     });
+    const authorized = new Set(env.QQBOT_CHAT_GROUPS?.split(",").map(s => s.trim()).filter(Boolean));
+    const key = env.DEEPSEEK_API_KEY?.trim();
+    const chat = key ? createChat(deepSeek(key), send, authorized, env.QQBOT_OWNER_FILE) : undefined;
     bot.on("ready", () => log("QQ 已连接"));
     bot.on("resumed", () => log("QQ 已恢复"));
     bot.on("error", () => log("QQ 连接异常，请检查网络及认证配置"));
     bot.on("message", (_, msg) => {
       const event = toEvent(appId, msg, groups);
       // 全量事件可能早于同一条 @ 到达。只让明确请求占用去重记录。
-      if (typeof event?.text !== "string" || event.text.trim() !== "/help" || event.quoted || event.attachments.length) return;
+      if (typeof event?.text !== "string" || event.quoted || event.attachments.length) return;
       if ("mentionsBot" in event && !event.mentionsBot) return;
-      handle(event);
+      if (chat && (!("groupId" in event) || authorized.has(event.groupId!))) {
+        if (!msg.author.isBot && (msg.msgType == null || msg.msgType === 0)) void chat(event).catch(failed);
+      } else if (event.text.trim() === "/help") handle(event);
     });
     await bot.start(signal);
     return true;

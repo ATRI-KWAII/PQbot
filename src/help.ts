@@ -6,7 +6,7 @@ function nonBlank(value: unknown): value is string {
   return typeof value === "string" && value.trim().length > 0;
 }
 
-function parseMessage(event: unknown) {
+export function parseMessage(event: unknown) {
   if (!event || typeof event !== "object" || Array.isArray(event)) return;
   const { appId, scene, messageId, text, userId, groupId, memberId, mentionsBot } =
     event as Record<string, unknown>;
@@ -21,7 +21,7 @@ function parseMessage(event: unknown) {
     if (!nonBlank(groupId) || !nonBlank(memberId) || userId !== undefined) return;
     if (typeof mentionsBot !== "boolean") return;
     const target: Target = { appId, scene, groupId };
-    return { target, messageId, text, addressed: mentionsBot };
+    return { target, messageId, text, memberId, addressed: mentionsBot };
   }
 }
 

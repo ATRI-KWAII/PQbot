@@ -39,10 +39,14 @@
 
 先核对 `git status -sb`、`git remote -v` 及 [GitHub Issues](https://github.com/ATRI-KWAII/PQbot/issues)。遵循 [AGENTS.md](AGENTS.md)。不把公开规格中的目标写成现有功能。
 
-1. [#2](https://github.com/ATRI-KWAII/PQbot/issues/2) 已合入并关闭。腾讯 SDK 入口只响应明确的 `/help`，尚待真实账号联调。身份查询和 `/probe` 目前仅用于离线回放。
+1. [#2](https://github.com/ATRI-KWAII/PQbot/issues/2) 已合入并关闭。未配置模型时腾讯 SDK 入口只响应明确的 `/help`，尚待真实账号联调。身份查询和 `/probe` 目前仅用于离线回放。
 2. [#15 登录管理面板](https://github.com/ATRI-KWAII/PQbot/issues/15)可以同时开始，通过浏览器验证独立登录和匿名拒绝。
 3. 后续优先验证交流对象识别、上下文压缩和遗忘。每个 Issue 的原生阻塞项关闭后再接手相应功能。
 
 ## 尚未实施
 
-没有连接真实 QQ、DeepSeek 或运维目标。仅离线验证身份绑定。未实现模型聊天、运维工具、记忆、并发调度或面板，没有部署、DNS 或证书变更。上线所需的账号能力、视觉模型、授权及第三方处理条件仍需核实。实际域名和部署资料由部署者私下维护。
+没有连接真实 QQ、DeepSeek 或运维目标。身份绑定和模型聊天仅受控验证。未实现运维工具、记忆、并发调度或面板，没有部署、DNS 或证书变更。上线所需的账号能力、视觉模型、授权及第三方处理条件仍需核实。实际域名和部署资料由部署者私下维护。
+
+## 复验 #5
+
+[#5 Pi 与 DeepSeek 对话](https://github.com/ATRI-KWAII/PQbot/issues/5) 已接入 QQ。干净工作树运行 `npm ci --ignore-scripts` 和 `npm run check`。单独运行 `node --experimental-strip-types --test tests/chat.test.ts` 检查六个交错身份的问答、拒绝、撤回、失败恢复和 DeepSeek 适配器的本地 HTTP 请求。默认未开启模型，配置及[真机冒烟](README.zh-CN.md#deepseek-真机冒烟)另列。真实 QQ 未连接，真实 DeepSeek 未调用，服务器未部署或验证，浏览器未验证。待核对真实群提及格式和模型账号可用性。

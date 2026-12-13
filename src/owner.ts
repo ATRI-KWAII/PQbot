@@ -33,6 +33,7 @@ export function createAccess(bindingPath?: string) {
   }
 
   return {
+    isOwner,
     identity(sender: Target) {
       return isOwner(sender) ? "Owner · 允许受限测试动作" : "Social · 无运维权限";
     },
